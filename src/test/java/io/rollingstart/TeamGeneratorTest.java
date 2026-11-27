@@ -1,0 +1,160 @@
+package io.rollingstart;
+
+import static io.rollingstart.TestWorld.YEAR;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.rollingstart.engine.TeamGenerator;
+import io.rollingstart.engine.TeamGenerator.TeamDetails;
+import java.util.List;
+import java.util.Random;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+
+public class TeamGeneratorTest {
+    // Basic world one season in (teams rated 1.5, 1.4, 1.3 in a 3-5 team series)
+    private static TestWorld offseason(){
+        TestWorld w = new TestWorld();
+        w.signFullGrid();
+        w.start(1);
+        w.runRound();
+        w.world.closeSeason(new RandomDiceRoller(new Random(1)));
+        return w;
+    }
+
+    // World rolls the plan; the generator only founds teams from it
+    @Nested class Planning {
+        @Test void expansionRoll(){
+            TestWorld w = offseason();
+            w.toStep(4);
+            assertEquals(List.of(new PlannedTeam(w.formula.getId(), PlannedTeam.Kind.EXPANSION)), w.world.planNewTeams(new FixedDiceRoller().fractions(0.1)));
+            TestWorld unlucky = offseason();
+            unlucky.toStep(4);
+            assertEquals(List.of(), unlucky.world.planNewTeams(new FixedDiceRoller().fractions(0.5)));
+        }
+        @Test void requiredTeamsBelowMinimumWithoutARoll(){
+            TestWorld w = offseason();
+            w.fold(w.t(2));
+            FixedDiceRoller dice = new FixedDiceRoller();
+            assertEquals(List.of(new PlannedTeam(w.formula.getId(), PlannedTeam.Kind.REQUIRED)), w.world.planNewTeams(dice));
+        }
+        @Test void noExpansionAtMaximum(){
+            TestWorld w = offseason();
+            w.planExpansion();
+            w.world.addExpansionTeam("Four", w.formula.getId(), w.o(0), Nationality.GBR, 1.0, TestWorld.NEUTRAL);
+            w.signFullGrid();
+            w.start(1);
+            w.runRound();
+            w.world.closeSeason(new RandomDiceRoller(new Random(2)));
+            w.planExpansion();
+            w.world.addExpansionTeam("Five", w.formula.getId(), w.o(0), Nationality.GBR, 1.0, TestWorld.NEUTRAL);
+            w.signFullGrid();
+            w.start(1);
+            w.runRound();
+            w.world.closeSeason(new RandomDiceRoller(new Random(3)));
+            assertEquals(List.of(), w.planExpansion());
+        }
+        @Test void onlyInStepFour(){
+            assertThrows(IllegalStateException.class, () -> new TestWorld().world.planNewTeams(new RandomDiceRoller()));
+        }
+        @Test void foundingNeedsAPlannedTeam(){
+            TestWorld w = offseason();
+            w.plan();
+            Exception e = assertThrows(IllegalStateException.class, () -> new TeamGenerator(new RandomDiceRoller()).found(w.world,
+                new PlannedTeam(w.formula.getId(), PlannedTeam.Kind.EXPANSION), TeamDetails.existing("Gatecrasher", Nationality.GBR, w.o(0))));
+            assertEquals("That team isn't in this offseason's plan", e.getMessage());
+        }
+    }
+
+    @Nested class Founding {
+        @Test void requiredTeamClusteredAroundCenter(){
+            TestWorld w = offseason();
+            w.fold(w.t(2));
+            FixedDiceRoller dice = new FixedDiceRoller().fractions(0.5, 0.5).rolls(1, 1);   // rating 1.5; balanced car
+            w.plan();
+            Team team = new TeamGenerator(dice).found(w.world, new PlannedTeam(w.formula.getId(), PlannedTeam.Kind.REQUIRED),
+                TeamDetails.existing("Phoenix", Nationality.ITA, w.o(0)));
+            assertEquals(1.5, team.getRating());
+            assertEquals(TestWorld.NEUTRAL, team.getTrackAdjustments());
+            assertEquals("Phoenix", team.getName());
+            assertEquals(YEAR + 1, team.getFirstSeason());
+            assertTrue(dice.isUsedUp());
+        }
+        @Test void expansionTeamBelowSeriesAverage(){
+            TestWorld w = offseason();   // average 1.4
+            FixedDiceRoller middling = new FixedDiceRoller().fractions(0.5, 0.5).rolls(1, 1);
+            w.planExpansion();
+            Team team = new TeamGenerator(middling).found(w.world, new PlannedTeam(w.formula.getId(), PlannedTeam.Kind.EXPANSION),
+                TeamDetails.existing("Upstart", Nationality.USA, w.o(1)));
+            assertEquals(1.2, team.getRating());   // 0.2 below the average
+        }
+        @Test void expansionTeamNeverReachesTheAverage(){
+            TestWorld w = offseason();
+            FixedDiceRoller lucky = new FixedDiceRoller().fractions(0.999, 0.999).rolls(1, 1);   // +0.6 would give 1.8
+            w.planExpansion();
+            Team team = new TeamGenerator(lucky).found(w.world, new PlannedTeam(w.formula.getId(), PlannedTeam.Kind.EXPANSION),
+                TeamDetails.existing("Upstart", Nationality.USA, w.o(1)));
+            assertEquals(1.39, team.getRating());
+        }
+        @Test void newOrganizationGetsStyleAndBalance(){
+            TestWorld w = offseason();
+            // Style weights 1/3/8/12/8/4/2/1 over 39: roll 13 lands on Neutral
+            FixedDiceRoller dice = new FixedDiceRoller().rolls(13, 1, 1).fractions(0.5, 0.5);
+            w.planExpansion();
+            Team team = new TeamGenerator(dice).found(w.world, new PlannedTeam(w.formula.getId(), PlannedTeam.Kind.EXPANSION),
+                TeamDetails.withNewOrganization("Upstart", Nationality.USA, "Upstart Holdings"));
+            Organization owner = w.world.organization(team.getOrganizationId());
+            assertEquals("Upstart Holdings", owner.getName());
+            assertEquals(ManagementStyle.NEUTRAL, owner.getManagementStyle());
+            assertEquals(1_000_000, owner.getBalance());   // 2 x the $500k threshold
+            assertEquals(YEAR + 1, owner.getFoundedSeason());
+        }
+        @Test void startingBalanceFollowsTier(){
+            TestWorld w = new TestWorld();
+            Series junior = w.addJunior();
+            assertEquals(2_000_000, TeamGenerator.startingBalance(w.world, w.formula.getId()));
+            assertEquals(1_000_000, TeamGenerator.startingBalance(w.world, junior.getId()));
+        }
+        @Test void styleBellCurveCenteredOnNeutral(){
+            TeamGenerator generator = new TeamGenerator(new RandomDiceRoller(new Random(3)));
+            int[] counts = new int[ManagementStyle.values().length];
+            for(int i = 0; i < 3900; i++)
+                counts[generator.managementStyle(GenerationRules.defaults()).ordinal()]++;
+            assertTrue(counts[ManagementStyle.NEUTRAL.ordinal()] > counts[ManagementStyle.STRATEGIC.ordinal()]);
+            assertTrue(counts[ManagementStyle.STRATEGIC.ordinal()] > 4 * counts[ManagementStyle.RECKLESS.ordinal()]);
+        }
+        @Test void foundAllAsksForEachName(){
+            TestWorld w = offseason();
+            w.fold(w.t(2));
+            w.plan();
+            List<Team> teams = new TeamGenerator(new RandomDiceRoller(new Random(4))).foundAll(w.world,
+                (world, series, kind) -> TeamDetails.existing(series.getName() + " " + kind, Nationality.FRA, w.o(0)));
+            assertEquals("Formula REQUIRED", teams.get(0).getName());
+        }
+        @Test void startingTeamsAreRolledDuringSetup(){
+            World world = new World(Rules.defaults(), YEAR);
+            Pyramid pyramid = world.addPyramid("World", 1.0, RaceLength.laps(10));
+            ScoringSystem simple = world.addScoringSystem("Simple", List.of(10, 6, 4), 0, 0, 0);
+            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 3, simple.getId());
+            TeamGenerator generator = new TeamGenerator(new RandomDiceRoller(new Random(5)));
+            Team first = generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Alpha", Nationality.GBR, "Alpha Group"));
+            assertTrue(first.getRating() >= 0.5 && first.getRating() <= 2.5);
+            assertEquals("Alpha Group", world.organization(first.getOrganizationId()).getName());
+            generator.foundStartingTeam(world, formula.getId(), TeamDetails.existing("Alpha B", Nationality.GBR, first.getOrganizationId()));
+            generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Beta", Nationality.ITA, "Beta Group"));
+            int organizations = world.organizations().size();
+            assertThrows(IllegalStateException.class, () -> generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Gamma", Nationality.FRA, "Gamma Group")));
+            assertEquals(organizations, world.organizations().size());   // a full series leaves no organization behind
+        }
+        @Test void noStartingTeamsOnceDriversExist(){
+            TestWorld w = new TestWorld();   // already has drivers
+            Exception e = assertThrows(IllegalStateException.class, () -> new TeamGenerator(new RandomDiceRoller()).foundStartingTeam(w.world, w.formula.getId(),
+                TeamDetails.withNewOrganization("Late", Nationality.GBR, "Late Group")));
+            assertEquals("The drivers are generated, so the teams are fixed until the first offseason", e.getMessage());
+        }
+        @Test void detailsNeedAnOrganization(){
+            assertThrows(IllegalArgumentException.class, () -> TeamDetails.withNewOrganization("Team", Nationality.GBR, " "));
+        }
+    }
+}

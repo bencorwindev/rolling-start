@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rolling Start</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Rolling <span>Start</span></div>
+    <nav class="mainnav" id="mainnav" aria-label="Main" hidden>
+      <a href="#/">Season</a><a href="#/news">News</a><a href="#/drivers">Drivers</a><a href="#/teams">Teams</a><a href="#/history">History</a><a href="#/records">Records</a><a href="#/fame">Hall of Fame</a>
+    </nav>
+    <div class="career" id="career"></div>
+    <button class="ghost small" id="save-as" type="button" hidden>Save as…</button>
+    <button class="ghost small" id="menu" type="button" hidden>Main menu</button>
+    <button class="ghost small" id="theme" type="button">Theme: auto</button>
+    <button class="ghost" id="quit" type="button">Quit</button>
+  </header>
+  <main id="app" aria-live="polite"></main>
+  <div class="toast" id="toast" role="alert" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

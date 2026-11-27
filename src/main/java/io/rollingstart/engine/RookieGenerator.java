@@ -1,0 +1,97 @@
+package io.rollingstart.engine;
+
+import io.rollingstart.Driver;
+import io.rollingstart.DriverStatus;
+import io.rollingstart.DiceRoller;
+import io.rollingstart.Gender;
+import io.rollingstart.GenerationRules;
+import io.rollingstart.Nationality;
+import io.rollingstart.Team;
+import io.rollingstart.TeamStatus;
+import io.rollingstart.Track;
+import io.rollingstart.World;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+// Offseason step 8: new drivers. Enough to fill the open race seats after counting
+// eligible free agents, plus a buffer, and never fewer than the Rules minimum.
+// Injured free agents and barred champions don't count as eligible.
+public final class RookieGenerator {
+    private final DiceRoller dice;
+    private final NameGenerator names;
+
+    public RookieGenerator(DiceRoller dice, NameGenerator names){
+        this.dice = Objects.requireNonNull(dice, "Dice roller must not be null");
+        this.names = Objects.requireNonNull(names, "Name generator must not be null");
+    }
+
+    public List<Driver> generate(World world){
+        if(world.phase() != World.Phase.OFFSEASON)
+            throw new IllegalStateException("Rookies arrive in the offseason");
+        int count = rookiesNeeded(world);
+        List<Driver> rookies = new ArrayList<>();
+        for(int i = 0; i < count; i++)
+            rookies.add(rookie(world));
+        return List.copyOf(rookies);
+    }
+
+    public static int rookiesNeeded(World world){
+        int year = world.upcomingYear();
+        int openSeats = 0;
+        for(Team team : world.teams())
+            if(team.getStatus() == TeamStatus.ACTIVE)
+                openSeats += world.series(team.getSeriesId()).getCarsPerTeam() - world.raceDriversOf(team.getId(), year, 1).size();
+        int eligible = 0;
+        for(Driver driver : world.drivers())
+            if(driver.getStatus() != DriverStatus.RETIRED && world.raceContractOf(driver.getId(), year, 1).isEmpty()
+                    && world.absenceCovering(driver.getId(), year, 1).isEmpty() && !isBarredAnywhere(world, driver.getId()))
+                eligible++;
+        return Math.max(world.getRules().career().minRookies(), openSeats - eligible + world.getRules().generation().rookieBuffer());
+    }
+
+    private static boolean isBarredAnywhere(World world, long driverId){
+        return world.allSeries().stream().anyMatch(s -> world.isBarred(driverId, s.getId()));
+    }
+
+    private Driver rookie(World world){
+        GenerationRules rules = world.getRules().generation();
+        return newDriver(world, rules.rookieMinAge() + Weighted.pick(dice, rules.rookieAgeWeights()), false);
+    }
+
+    // A generated driver of the given age; an experienced one (starting field) adds the
+    // progression bands' expected changes since rookie age
+    Driver newDriver(World world, int age, boolean experienced){
+        GenerationRules rules = world.getRules().generation();
+        int year = world.upcomingYear();
+        Nationality nationality = nationality(world, rules);
+        boolean female = rules.femaleShare() > 0 && dice.chance(rules.femaleShare());
+        boolean prodigy = rules.prodigyChance() > 0 && dice.chance(rules.prodigyChance());
+        double rating = Weighted.clustered(dice, rules.rookieRatingCenter(), rules.rookieRatingSpread()) + (prodigy ? rules.prodigyRatingBonus() : 0);
+        if(experienced)
+            for(int a = rules.rookieMinAge(); a < age; a++)
+                rating += world.getRules().progression().ageChange(a, prodigy);
+        rating = Math.max(0.5, Math.min(2.5, Math.round(rating * 100.0) / 100.0));
+        var adjustments = Specialties.roll(dice, world.getRules().progression());
+        String name = names.name(nationality, female, dice);
+        return world.addDriver(name, year - age, nationality, female ? Gender.FEMALE : Gender.MALE, rating, adjustments, prodigy);
+    }
+
+    // Half from countries already in the universe (weighted by teams and tracks), half from anywhere
+    private Nationality nationality(World world, GenerationRules rules){
+        Map<Nationality, Integer> local = new EnumMap<>(Nationality.class);
+        for(Team team : world.teams())
+            if(team.getStatus() == TeamStatus.ACTIVE)
+                local.merge(team.getNationality(), 1, Integer::sum);
+        for(Track track : world.tracks())
+            local.merge(track.getCountry(), 1, Integer::sum);
+        Nationality[] all = Nationality.values();
+        if(!local.isEmpty() && rules.localNationalityShare() > 0 && dice.chance(rules.localNationalityShare())){
+            List<Nationality> countries = new ArrayList<>(local.keySet());
+            return countries.get(Weighted.pick(dice, countries.stream().map(local::get).toList()));
+        }
+        return all[dice.roll(all.length) - 1];
+    }
+}

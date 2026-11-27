@@ -1,0 +1,212 @@
+package io.rollingstart.engine;
+
+import io.rollingstart.AbsenceReason;
+import io.rollingstart.DiceRoller;
+import io.rollingstart.Driver;
+import io.rollingstart.DriverStatus;
+import io.rollingstart.InjuryRules;
+import io.rollingstart.SeatContract;
+import io.rollingstart.Season;
+import io.rollingstart.Series;
+import io.rollingstart.Team;
+import io.rollingstart.World;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
+
+// Everything that happens between races, before the next round:
+//   1. Injuries and illness, rolled for every active driver not already absent
+//      (free agents too: their injuries matter for signing). Each becomes an
+//      absence from the driver's race team, or their reserve team, or none.
+//   2. Lineups. Each team fields its available contracted drivers, then fills
+//      gaps: reserves first (highest rated first), then its organization's
+//      academy drivers (highest rated first), then an empty seat. A stand-in who
+//      races for another team is called up, and that team then needs a stand-in
+//      of its own; this repeats until no seat can be filled.
+// Claims on the same driver: being a team's reserve beats an academy claim;
+// among teams making the same kind of claim, higher tier goes first, then higher
+// pyramid prestige. A driver standing in for one team can't be called away again.
+// Exact rating ties are drawn.
+//
+// Before injuries, mid-season drops and their permanent replacements run (see MidSeasonMarket).
+public final class MidSeasonEngine {
+    private final DiceRoller dice;
+    private final MidSeasonMarket moves;
+
+    public MidSeasonEngine(DiceRoller dice){
+        if(dice == null)
+            throw new IllegalArgumentException("Dice roller must not be null");
+        this.dice = dice;
+        this.moves = new MidSeasonMarket(dice);
+    }
+
+    public void prepareRound(World world){
+        if(world.phase() != World.Phase.IN_SEASON)
+            throw new IllegalStateException("Rounds are only prepared during a season");
+        Season season = world.currentSeason().get();
+        int round = world.completedRounds() + 1;
+        if(round > season.roundCount())
+            throw new IllegalStateException("Every round of " + season.getYear() + " has run; close the season first");
+        moves.dropsAndReplacements(world);
+        rollInjuries(world, season, round);
+        setLineups(world, season, round);
+    }
+
+    private void rollInjuries(World world, Season season, int round){
+        InjuryRules injuries = world.getRules().injuries();
+        int year = season.getYear();
+        for(Driver driver : List.copyOf(world.drivers())){
+            if(driver.getStatus() == DriverStatus.RETIRED || world.absenceCovering(driver.getId(), year, round).isPresent())
+                continue;
+            AbsenceReason reason;
+            double continueChance;
+            if(injuries.injuryChance() > 0 && dice.chance(injuries.injuryChance())){
+                reason = AbsenceReason.INJURY;
+                continueChance = injuries.injuryContinueChance();
+            }
+            else if(injuries.illnessChance() > 0 && dice.chance(injuries.illnessChance())){
+                reason = AbsenceReason.ILLNESS;
+                continueChance = injuries.illnessContinueChance();
+            }
+            else
+                continue;
+            int rounds = 1;
+            while(continueChance > 0 && dice.chance(continueChance))
+                rounds++;
+            int remaining = season.roundCount() - round + 1;
+            int endSeason = rounds <= remaining ? year : year + 1;
+            int endRound = rounds <= remaining ? round + rounds - 1 : rounds - remaining;
+            world.addAbsence(driver.getId(), absentFrom(world, driver.getId(), year, round), endSeason, endRound, reason);
+        }
+    }
+
+    // The team the driver is absent from: their race team, else their reserve team, else none
+    private static OptionalLong absentFrom(World world, long driverId, int year, int round){
+        Optional<SeatContract> race = world.raceContractOf(driverId, year, round);
+        if(race.isPresent())
+            return OptionalLong.of(race.get().getTeamId());
+        Optional<SeatContract> reserve = world.reserveContractOf(driverId, year, round);
+        return reserve.isPresent() ? OptionalLong.of(reserve.get().getTeamId()) : OptionalLong.empty();
+    }
+
+    private void setLineups(World world, Season season, int round){
+        int year = season.getYear();
+        List<Team> racing = new ArrayList<>();
+        for(Series series : world.allSeries())
+            if(season.getCalendars().containsKey(series.getId()) && season.trackFor(series.getId(), round).isPresent())
+                racing.addAll(world.activeTeamsIn(series.getId()));
+        racing.sort(Comparator.comparingInt((Team t) -> world.series(t.getSeriesId()).getTier())
+            .thenComparing(Comparator.comparingDouble((Team t) -> world.pyramid(world.series(t.getSeriesId()).getPyramidId()).getPrestige()).reversed())
+            .thenComparingLong(Team::getId));
+
+        // Seats in car order; a contracted driver keeps their car, and a stand-in takes
+        // the car of the driver they replace (null = open)
+        Map<Long, List<Long>> seats = new LinkedHashMap<>();
+        for(Team team : racing){
+            List<Long> cars = new ArrayList<>();
+            for(long driverId : world.raceDriversOf(team.getId(), year, round))
+                cars.add(world.absenceCovering(driverId, year, round).isEmpty() ? driverId : null);
+            while(cars.size() < world.series(team.getSeriesId()).getCarsPerTeam())
+                cars.add(null);
+            seats.put(team.getId(), cars);
+        }
+        Map<Long, Long> standingIn = new HashMap<>();
+
+        // Reserves are always used up first: a call-up can open a seat at a team whose
+        // reserve turn has passed, so reserve passes repeat until nothing changes, and
+        // an academy pass runs only then (and reserves get another go after it)
+        while(fillPass(world, season, racing, true, seats, standingIn, year, round)
+                || fillPass(world, season, racing, false, seats, standingIn, year, round)){
+        }
+
+        Map<Long, List<OptionalLong>> lineups = new LinkedHashMap<>();
+        for(Team team : racing)
+            lineups.put(team.getId(), seats.get(team.getId()).stream().map(d -> d == null ? OptionalLong.empty() : OptionalLong.of(d)).toList());
+        world.setLineups(lineups);
+    }
+
+    // One pass over the teams in order, filling open seats from reserves or academy drivers; true if any seat was filled
+    private boolean fillPass(World world, Season season, List<Team> racing, boolean reservePass, Map<Long, List<Long>> seats, Map<Long, Long> standingIn, int year, int round){
+        boolean filled = false;
+        for(Team team : racing){
+            List<Long> cars = seats.get(team.getId());
+            if(!cars.contains(null))
+                continue;
+            // A seat opened earlier in this academy pass goes to a free reserve on the next reserve pass
+            if(!reservePass && !available(world, team, true, standingIn, year, round).isEmpty())
+                continue;
+            for(long driverId : candidates(world, team, reservePass, seats, standingIn, year, round)){
+                int open = cars.indexOf(null);
+                if(open < 0)
+                    break;
+                callUpIfRacingElsewhere(world, season, driverId, team, seats, year, round);
+                cars.set(open, driverId);
+                standingIn.put(driverId, team.getId());
+                filled = true;
+            }
+        }
+        return filled;
+    }
+
+    // The team's reserves (reserve pass) or its organization's academy drivers, who
+    // are free to stand in, best rated first with exact ties drawn
+    private List<Long> candidates(World world, Team team, boolean reservePass, Map<Long, List<Long>> seats, Map<Long, Long> standingIn, int year, int round){
+        return bestRatedFirst(world, available(world, team, reservePass, standingIn, year, round));
+    }
+
+    // The free reserves or academy drivers, unordered (no dice)
+    private static List<Long> available(World world, Team team, boolean reservePass, Map<Long, Long> standingIn, int year, int round){
+        List<Long> reserves = world.reservesOf(team.getId(), year, round);
+        List<Long> pool = reservePass ? reserves
+            : world.academyMembers(team.getOrganizationId(), year).stream().filter(d -> !reserves.contains(d)).toList();
+        List<Long> contracted = world.raceDriversOf(team.getId(), year, round);
+        List<Long> free = new ArrayList<>();
+        for(long driverId : pool){
+            if(world.driver(driverId).getStatus() == DriverStatus.RETIRED || contracted.contains(driverId) || standingIn.containsKey(driverId))
+                continue;
+            if(world.absenceCovering(driverId, year, round).filter(a -> a.getReason().isMedical()).isPresent())
+                continue;
+            if(world.isBarred(driverId, team.getSeriesId()))
+                continue;
+            free.add(driverId);
+        }
+        return free;
+    }
+
+    // A stand-in with a race seat elsewhere leaves that team, if it races this round, through a recorded call-up
+    private static void callUpIfRacingElsewhere(World world, Season season, long driverId, Team team, Map<Long, List<Long>> seats, int year, int round){
+        Optional<SeatContract> raceSeat = world.raceContractOf(driverId, year, round);
+        if(raceSeat.isEmpty() || raceSeat.get().getTeamId() == team.getId())
+            return;
+        long ownTeamId = raceSeat.get().getTeamId();
+        if(season.trackFor(world.team(ownTeamId).getSeriesId(), round).isEmpty())
+            return;
+        world.addAbsence(driverId, OptionalLong.of(ownTeamId), year, round, AbsenceReason.CALL_UP);
+        List<Long> ownSeats = seats.get(ownTeamId);
+        if(ownSeats != null && ownSeats.contains(driverId))
+            ownSeats.set(ownSeats.indexOf(driverId), null);
+    }
+
+    private List<Long> bestRatedFirst(World world, List<Long> drivers){
+        List<Long> sorted = new ArrayList<>(drivers);
+        Comparator<Long> byRating = Comparator.comparingDouble((Long id) -> world.driver(id).getRating()).reversed();
+        sorted.sort(byRating);
+        List<Long> ranked = new ArrayList<>();
+        int i = 0;
+        while(i < sorted.size()){
+            int j = i + 1;
+            while(j < sorted.size() && byRating.compare(sorted.get(i), sorted.get(j)) == 0)
+                j++;
+            List<Long> tied = new ArrayList<>(sorted.subList(i, j));
+            while(!tied.isEmpty())
+                ranked.add(tied.remove(tied.size() == 1 ? 0 : dice.draw(tied.size())));
+            i = j;
+        }
+        return ranked;
+    }
+}

@@ -1,0 +1,32 @@
+# Build output (mvn package)
+target/
+
+# Editors and IDEs
+.vscode/
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.factorypath
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Python caches (tools/names)
+__pycache__/
+*.pyc
+
+# Saves and their hash files, should any end up in the project folder
+*.rollingstart
+*.rollingstart.sha256
+*.racingsim
+*.racingsim.sha256
+*.tmp
+
+# Logs
+*.log
+
+# Private design notes
+docs/ROADMAP.md

@@ -1,0 +1,990 @@
+"use strict";
+
+// ------------------------------------------------------------------ connection
+
+// The launch token arrives in the address (#token=...); it's kept for reloads in this tab only
+const token = (() => {
+  const match = location.hash.match(/token=([0-9a-f]+)/);
+  if (match) {
+    try { sessionStorage.setItem("token", match[1]); } catch (e) { /* storage unavailable */ }
+    history.replaceState(null, "", location.pathname);
+    return match[1];
+  }
+  try { return sessionStorage.getItem("token") || ""; } catch (e) { return ""; }
+})();
+
+async function api(path, body) {
+  const options = { method: body === undefined ? "GET" : "POST", headers: { "X-Token": token } };
+  if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  let response;
+  try {
+    response = await fetch("/api" + path, options);
+  } catch (e) {
+    throw new Error("The game isn't running. Start it again from your terminal.");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok)
+    throw new Error(data.error || "Request failed (" + response.status + ")");
+  return data;
+}
+
+// ------------------------------------------------------------------ helpers
+
+const app = document.getElementById("app");
+// Adds to the page, skipping empty parts (the browser would print null as text)
+const show = (...nodes) => app.append(...nodes.flat().filter(n => n !== null && n !== undefined && n !== false));
+const el = (tag, attrs = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (value !== null && value !== undefined && value !== false) node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat())
+    if (child !== null && child !== undefined && child !== false)
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  return node;
+};
+
+function toast(message) {
+  const box = document.getElementById("toast");
+  box.textContent = message;
+  box.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { box.hidden = true; }, 6000);
+}
+
+// Runs an action with its button disabled; shows any error
+async function act(button, action) {
+  if (button) button.disabled = true;
+  try {
+    await action();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    if (button && button.isConnected) button.disabled = false;
+  }
+}
+
+function raceTime(ms) {
+  if (ms === null || ms === undefined) return "";
+  const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60, milli = ms % 1000;
+  const pad = (v, n = 2) => String(v).padStart(n, "0");
+  return (h ? h + ":" + pad(m) : m) + ":" + pad(s) + "." + pad(milli, 3);
+}
+
+// Nationality (ISO 3166 alpha-3) to an emoji flag
+const ISO2 = { ARG: "AR", AUS: "AU", AUT: "AT", AZE: "AZ", BEL: "BE", BHR: "BH", BRA: "BR", CAN: "CA", CHN: "CN", DNK: "DK", FIN: "FI", FRA: "FR",
+  DEU: "DE", HUN: "HU", IND: "IN", ITA: "IT", JPN: "JP", MAR: "MA", MYS: "MY", MEX: "MX", MCO: "MC", NLD: "NL", NZL: "NZ", PRT: "PT", QAT: "QA",
+  RUS: "RU", SAU: "SA", SGP: "SG", ZAF: "ZA", KOR: "KR", ESP: "ES", SWE: "SE", CHE: "CH", TUR: "TR", GBR: "GB", ARE: "AE", USA: "US" };
+function flag(nationality) {
+  const code = ISO2[nationality];
+  if (!code) return null;
+  return el("span", { class: "flag-emoji", role: "img", "aria-label": nationality }, String.fromCodePoint(...[...code].map(c => 0x1F1E6 + c.charCodeAt(0) - 65)));
+}
+const trackTag = type => el("span", { class: "tag " + type.toLowerCase() }, type.toLowerCase());
+const plate = number => number === null || number === undefined ? "" : el("span", { class: "plate" }, number);
+const posClass = position => position >= 1 && position <= 3 ? "p" + position : "";
+const link = (href, ...children) => el("a", { class: "link", href }, ...children);
+const driverA = (id, ...children) => id === null || id === undefined ? el("span", {}, ...children) : link("#/driver/" + id, ...children);
+const teamA = (id, ...children) => id === null || id === undefined ? el("span", {}, ...children) : link("#/team/" + id, ...children);
+const orgA = (id, ...children) => link("#/org/" + id, ...children);
+const driverChip = d => el("span", { class: "chip" }, flag(d.nationality), driverA(d.id, el("span", { class: "code" }, d.code), el("span", { class: "name" }, d.name)));
+const teamChip = t => el("span", { class: "chip" }, flag(t.nationality), teamA(t.id, t.name));
+function money(amount, signed = false) {
+  const abs = Math.abs(amount);
+  const text = abs >= 1e6 ? (abs / 1e6).toFixed(abs >= 1e8 ? 0 : 2) + "M" : abs >= 1e3 ? Math.round(abs / 1e3) + "k" : String(abs);
+  const sign = amount < 0 ? "−" : signed && amount > 0 ? "+" : "";
+  return el("span", { class: "money" + (signed ? (amount < 0 ? " neg" : amount > 0 ? " pos" : "") : (amount < 0 ? " neg" : "")) }, sign + "$" + text);
+}
+
+function table(headers, rows) {
+  return el("div", { class: "table-wrap" },
+    el("table", {},
+      el("thead", {}, el("tr", {}, headers.map(h => el("th", { class: h.num ? "num" : "" }, h.label)))),
+      el("tbody", {}, rows)));
+}
+
+// ------------------------------------------------------------------ state and views
+
+let state = null;
+const view = { pyramid: null, series: null, tab: "standings", round: null };
+
+async function refresh(newState) {
+  state = newState || await api("/state");
+  document.getElementById("career").textContent = state.open
+    ? state.saveName + " · " + state.year + (state.phase === "IN_SEASON" ? " season" : state.phase === "SETUP" ? " · building the universe" : " offseason")
+    : "";
+  if (state.open && state.pyramids.length && state.series.length) {
+    if (view.pyramid === null || !state.pyramids.some(p => p.id === view.pyramid) || !seriesOf(view.pyramid).length)
+      view.pyramid = state.pyramids.find(p => seriesOf(p.id).length).id;
+    if (view.series === null || !seriesOf(view.pyramid).some(s => s.id === view.series))
+      view.series = seriesOf(view.pyramid)[0].id;
+  }
+  render();
+}
+
+// Browsing pages live in the address (#/drivers, #/driver/5 ...); everything else is the game screen
+function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  return { page: parts[0] || "", id: parts[1] === undefined ? null : Number(parts[1]), extra: parts[2] === undefined ? null : Number(parts[2]) };
+}
+
+function render() {
+  app.replaceChildren();
+  const nav = document.getElementById("mainnav");
+  const browsing = state.open && state.pause !== "SETUP";
+  nav.hidden = !browsing;
+  document.getElementById("menu").hidden = !state.open;
+  document.getElementById("save-as").hidden = !state.open;
+  const { page, id, extra } = route();
+  for (const a of nav.querySelectorAll("a")) {
+    const target = a.getAttribute("href").replace(/^#\/?/, "");
+    const current = target === "" ? page === "" : page.startsWith(target.replace(/s$/, "")) || (target === "teams" && page === "org") || (target === "history" && page === "table");
+    if (current) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  if (!state.open) return renderMenu();
+  if (browsing && page) {
+    const pages = { news: renderNews, fame: renderFame, records: renderRecords, drivers: renderDrivers, driver: () => renderDriver(id), teams: renderTeams, team: () => renderTeam(id),
+      org: () => renderOrg(id), orgs: renderOrgs, history: renderHistory, table: () => renderTable(id, extra) };
+    if (pages[page]) {
+      window.scrollTo(0, 0);
+      return Promise.resolve(pages[page]()).catch(e => app.replaceChildren(el("h1", {}, "Not found"), el("p", { class: "sub" }, e.message)));
+    }
+  }
+  switch (state.pause) {
+    case "SETUP": return renderSetup();
+    case "IN_SEASON":
+    case "SEASON_OVER": return renderSeason();
+    case "ADDITIONS": return renderAdditions();
+    case "NEW_TEAMS": return renderNewTeams();
+    case "CALENDARS": return renderCalendars();
+    default: return renderStuck();
+  }
+}
+
+// ------------------------------------------------------------------ main menu
+
+async function renderMenu() {
+  const name = el("input", { id: "save-name", placeholder: "My career", maxlength: 40 });
+  const start = el("button", { type: "button" }, "Start");
+  start.addEventListener("click", () => act(start, async () => refresh(await api("/new-quick", { name: name.value.trim() }))));
+  const saves = el("ul", { class: "list" }, el("li", { class: "muted" }, "Loading…"));
+  show(
+    el("h1", {}, "Lights out"),
+    el("p", { class: "sub" }, "Build a racing universe and watch careers unfold, season after season."),
+    el("div", { class: "grid" },
+      el("section", { class: "panel" },
+        el("h2", {}, "Quick start"),
+        el("p", { class: "muted" }, "A ready-made universe: three series of ten teams, generated drivers, the first season about to begin."),
+        el("div", { class: "form" }, el("label", { for: "save-name" }, "Save name", name), start)),
+      buildOwnPanel(),
+      el("section", { class: "panel" }, el("h2", {}, "Continue a career"), saves)));
+  try {
+    const list = await api("/saves");
+    saves.replaceChildren(...(list.length ? list.map(save => {
+      const load = el("button", { type: "button", class: "small" }, "Load");
+      load.addEventListener("click", () => act(load, async () => refresh(await api("/load", { name: save.name }))));
+      const remove = el("button", { type: "button", class: "small ghost", "aria-label": "Delete " + save.name }, "Delete");
+      remove.addEventListener("click", () => {
+        if (!confirm("Delete \"" + save.name + "\" for good? This can't be undone.")) return;
+        act(remove, async () => { await api("/delete-save", { name: save.name }); toast("Deleted " + save.name); render(); });
+      });
+      return el("li", {}, el("span", {}, save.name, el("span", { class: "muted" }, " · " + new Date(save.modifiedMillis).toLocaleString())),
+        el("span", { class: "actions" }, load, remove));
+    }) : [el("li", { class: "muted" }, "No saved careers yet.")]));
+  } catch (e) {
+    saves.replaceChildren(el("li", { class: "muted" }, e.message));
+  }
+}
+
+// ------------------------------------------------------------------ the season
+
+// A pyramid's series, top tier first
+const seriesOf = pyramidId => state.series.filter(s => s.pyramidId === pyramidId).sort((a, b) => a.tier - b.tier || a.id - b.id);
+
+// Pyramid tabs (only when there's more than one), then that pyramid's series by tier
+function seriesNav(onChange) {
+  const nav = el("div", { class: "nav" });
+  if (state.pyramids.length > 1)
+    nav.append(el("div", { class: "tabs pyramids", role: "tablist", "aria-label": "Pyramids" }, state.pyramids.map(p => {
+      const tab = el("button", { type: "button", role: "tab", "aria-selected": String(p.id === view.pyramid), title: p.name },
+        window.matchMedia("(max-width: 600px)").matches ? p.abbreviation : p.name);
+      tab.addEventListener("click", () => { view.pyramid = p.id; view.series = seriesOf(p.id)[0].id; view.round = null; onChange(); });
+      return tab;
+    })));
+  nav.append(el("div", { class: "tabs", role: "tablist", "aria-label": "Series" }, seriesOf(view.pyramid).map(s => {
+    const tab = el("button", { type: "button", role: "tab", "aria-selected": String(s.id === view.series) }, el("span", { class: "tier" }, s.tier), s.name);
+    tab.addEventListener("click", () => { view.series = s.id; view.round = null; onChange(); });
+    return tab;
+  })));
+  return nav;
+}
+
+const pyramidName = id => state.pyramids.find(p => p.id === id).name;
+const crumb = series => el("p", { class: "crumb" }, pyramidName(series.pyramidId) + " › " + series.name);
+
+function renderSeason() {
+  const inSeason = state.pause === "IN_SEASON";
+  const next = el("button", { type: "button" }, "Next round");
+  next.addEventListener("click", () => act(next, async () => { view.round = null; refresh(await api("/round", {})); }));
+  const finish = el("button", { type: "button", class: inSeason ? "ghost" : "" }, inSeason ? "Simulate rest of season" : "Close the season");
+  finish.addEventListener("click", () => act(finish, async () => { view.round = null; view.tab = "standings"; refresh(await api("/finish-season", {})); }));
+  const done = state.completedRounds, total = state.roundCount;
+  const bar = (run, races) => el("div", { class: "progress", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": races, "aria-valuenow": run },
+    el("div", { style: "width:" + (races ? 100 * run / races : 100) + "%" }));
+  // One bar per pyramid when there are several (their calendars can differ in length)
+  const progress = state.pyramids.length > 1
+    ? state.pyramids.map(p => {
+        const races = Math.max(...seriesOf(p.id).map(s => s.races));
+        const run = Math.min(done, races);
+        return el("div", { class: "progress-row" }, el("span", { class: "progress-label" }, p.name), bar(run, races), el("span", { class: "muted" }, run + "/" + races));
+      })
+    : [bar(done, total)];
+  show(
+    el("h1", {}, state.year + " season"),
+    el("p", { class: "sub" }, inSeason ? "Round " + (done + 1) + " of " + total + " is next." : "Chequered flag: every round has run. Close the season to crown the champions and begin the offseason."),
+    el("div", { class: "panel flag" }, el("div", { class: "actions" }, inSeason ? next : null, finish), progress),
+    latestPanel(),
+    seriesPanel());
+}
+
+function seriesPanel() {
+  const panel = el("section", { class: "panel" });
+  const draw = () => {
+    const series = state.series.find(s => s.id === view.series);
+    const viewTabs = el("div", { class: "tabs" }, ["standings", "results"].map(t => {
+      const b = el("button", { type: "button", "aria-selected": String(view.tab === t), disabled: t === "results" && series.racesRun === 0 }, t === "standings" ? "Standings" : "Race results");
+      b.addEventListener("click", () => { view.tab = t; draw(); });
+      return b;
+    }));
+    const body = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+    panel.replaceChildren(seriesNav(draw), viewTabs, body);
+    (view.tab === "results" && series.racesRun > 0 ? fillResults(body, series) : fillStandings(body, series)).catch(e => body.replaceChildren(el("p", { class: "muted" }, e.message)));
+  };
+  draw();
+  return panel;
+}
+
+async function fillStandings(body, series) {
+  const data = await api("/standings?series=" + series.id);
+  if (!data.drivers.length) {
+    body.replaceChildren(crumb(series), el("p", { class: "muted" }, "No races yet."));
+    return;
+  }
+  const chart = await pointsChart(series.id, data.year).catch(() => null);
+  body.replaceChildren(
+    crumb(series),
+    chart,
+    el("h2", {}, (data.final ? "Final standings " : "Standings ") + data.year),
+    el("div", { class: "grid" },
+      table([{ label: "Pos" }, { label: "No." }, { label: "Driver" }, { label: "Team" }, { label: "Pts", num: true }],
+        data.drivers.map(d => el("tr", { class: posClass(d.position) },
+          el("td", { class: "pos" }, d.position), el("td", {}, plate(d.number)),
+          el("td", {}, flag(d.nationality), driverA(d.id, el("span", { class: "code" }, d.code), el("span", { class: "name" }, d.name))),
+          el("td", { class: "muted" }, teamA(d.teamId, d.team)), el("td", { class: "num pts" }, d.points)))),
+      table([{ label: "Pos" }, { label: "Team" }, { label: "Pts", num: true }],
+        data.teams.map(t => el("tr", { class: posClass(t.position) },
+          el("td", { class: "pos" }, t.position), el("td", {}, flag(t.nationality), teamA(t.id, t.name)), el("td", { class: "num pts" }, t.points))))));
+}
+
+async function fillResults(body, series) {
+  const round = view.round || series.racesRun;
+  const data = await api("/results?series=" + series.id + "&round=" + round);
+  const picker = el("select", { "aria-label": "Round" }, Array.from({ length: series.racesRun }, (_, i) =>
+    el("option", { value: i + 1, selected: i + 1 === round }, "Round " + (i + 1))));
+  picker.addEventListener("change", () => { view.round = Number(picker.value); fillResults(body, series); });
+  const winner = data.entries[0];
+  const s = data.summary;
+  const who = d => d ? el("span", {}, flag(d.nationality), driverA(d.id, el("span", { class: "code" }, d.code), el("span", { class: "name" }, d.name))) : "–";
+  const margin = s.marginMillis !== undefined ? "by " + raceTime(s.marginMillis).replace(/^0:/, "") + "s" : s.marginLaps !== undefined ? "by " + s.marginLaps + (s.marginLaps === 1 ? " lap" : " laps") : "";
+  const summary = el("div", { class: "summary" },
+    el("div", { class: "stat" }, el("span", {}, "Winner"), el("b", {}, who(s.winner)),
+      el("div", { class: "muted" }, margin, s.fromPole ? " · from pole" : "", s.firstWin ? el("span", { class: "tag purple" }, "First win") : null)),
+    el("div", { class: "stat" }, el("span", {}, "Pole"), el("b", {}, who(s.pole))),
+    el("div", { class: "stat" }, el("span", {}, "Fastest lap"), el("b", { class: "time-purple" }, who(s.fastestLap))),
+    s.climber ? el("div", { class: "stat" }, el("span", {}, "Biggest climber"), el("b", {}, who(s.climber)),
+      el("div", { class: "gain up" }, "▲" + s.climbed + " · P" + s.climberFrom + " → P" + s.climberTo)) : null,
+    el("div", { class: "stat" }, el("span", {}, "On the lead lap"), el("b", {}, s.leadLap ?? "–"),
+      el("div", { class: "muted" }, s.retirements.length + (s.retirements.length === 1 ? " retirement" : " retirements"))));
+  body.replaceChildren(
+    crumb(series),
+    el("div", { class: "actions" }, picker, el("h2", { style: "margin:0" }, flag(data.country), data.track), trackTag(data.trackType),
+      el("span", { class: "muted" }, data.laps + " laps")),
+    summary,
+    table([{ label: "Pos" }, { label: "No." }, { label: "Driver" }, { label: "Team" }, { label: "Grid", num: true }, { label: "+/-", num: true }, { label: "Time / status" }, { label: "Pts", num: true }],
+      data.entries.map(e => {
+        let time = e.status;
+        if (e.position === 1) time = raceTime(e.timeMillis);
+        else if (e.status === "Finished" && winner && e.laps === winner.laps) time = "+" + raceTime(e.timeMillis - winner.timeMillis);
+        else if (e.status === "Finished" && winner) time = "+" + (winner.laps - e.laps) + (winner.laps - e.laps === 1 ? " lap" : " laps");
+        const gained = e.position && e.grid ? e.grid - e.position : null;
+        return el("tr", { class: posClass(e.position) },
+          el("td", { class: "pos" }, e.position ?? "–"), el("td", {}, plate(e.number)),
+          el("td", {}, flag(e.nationality), driverA(e.driverId, el("span", { class: "code" }, e.code), el("span", { class: "name" }, e.name)),
+            e.pole ? el("span", { class: "tag purple" }, "Pole") : null, e.fastestLap ? el("span", { class: "tag purple" }, "Fastest lap") : null),
+          el("td", { class: "muted" }, teamA(e.teamId, e.team)), el("td", { class: "num" }, e.grid ?? "–"),
+          el("td", { class: "num" }, gained === null || gained === 0 ? "" : el("span", { class: "gain " + (gained > 0 ? "up" : "down") }, (gained > 0 ? "▲" : "▼") + Math.abs(gained))),
+          el("td", {}, time), el("td", { class: "num pts" }, e.points));
+      })));
+}
+
+// ------------------------------------------------------------------ the offseason
+
+function offseasonHeader(title, text) {
+  show(el("h1", {}, (state.year + 1) + " offseason"), el("p", { class: "sub" }, title + " — " + text));
+}
+
+async function championsPanel() {
+  const panel = el("section", { class: "panel flag" }, el("h2", {}, "Champions"));
+  const list = await api("/champions");
+  if (!list.length) return null;
+  panel.querySelector("h2").textContent = list[0].year + " champions";
+  panel.append(el("div", { class: "champions" }, list.map(c => el("div", { class: "champion" },
+    el("div", { class: "series" }, (state.pyramids.length > 1 ? c.pyramid + " › " : "") + c.series),
+    el("div", { class: "who" }, flag(c.driverNationality), driverA(c.driverId, c.driver)),
+    el("div", { class: "team" }, c.driverPoints + " pts · Teams: ", flag(c.teamNationality), teamA(c.teamId, c.team), " (" + c.teamPoints + ")")))));
+  return panel;
+}
+
+async function renderAdditions() {
+  offseasonHeader("Universe changes", "finances are settled, ratings have changed, retirements and cuts are done.");
+  const champions = await championsPanel().catch(() => null);
+  if (champions) show(champions);
+  const go = el("button", { type: "button" }, "Continue");
+  go.addEventListener("click", () => act(go, async () => refresh(await api("/offseason/finish-additions", {}))));
+  const forms = el("div", {});
+  const drawForms = async universe => forms.replaceChildren(...await structurePanels(universe || await api("/universe"), drawForms));
+  await drawForms();
+  show(
+    latestPanel(),
+    el("section", { class: "panel flag" },
+      el("h2", {}, "Your additions"),
+      el("p", { class: "muted" }, "Add pyramids, series, scoring systems or tracks below if you like. A new series gets teams up to its minimum, which you'll name next, and needs a calendar. When you're done, continue."),
+      el("div", { class: "actions" }, go)),
+    forms,
+    seriesPanel());
+}
+
+async function renderNewTeams() {
+  offseasonHeader("New teams", "name each team joining next season.");
+  const [info, nations] = await Promise.all([api("/offseason/pending-teams"), api("/nationalities")]);
+  const { teams, organizations } = info[0];
+  teams.forEach((team, index) => {
+    const name = el("input", { maxlength: 60, placeholder: "Team name" });
+    const nation = el("select", {}, nations.map(n => el("option", { value: n.code }, n.name)));
+    const owner = el("select", {}, el("option", { value: "" }, "A new organization…"), organizations.map(o => el("option", { value: o.id }, o.name)));
+    const orgName = el("input", { maxlength: 60, placeholder: "Organization name" });
+    const orgLabel = el("label", {}, "New organization", orgName);
+    owner.addEventListener("change", () => { orgLabel.hidden = owner.value !== ""; });
+    const save = el("button", { type: "button" }, "Found team");
+    save.addEventListener("click", () => act(save, async () => {
+      const body = { seriesId: team.seriesId, kind: team.kind, name: name.value.trim(), nationality: nation.value };
+      if (owner.value === "") body.organizationName = orgName.value.trim();
+      else body.organizationId = Number(owner.value);
+      refresh(await api("/offseason/name-team", body));
+    }));
+    show(el("section", { class: "panel" },
+      el("h2", {}, team.series + (team.kind === "REQUIRED" ? " needs a team" : " expands"), el("span", { class: "badge" }, (index + 1) + " of " + teams.length)),
+      el("div", { class: "form" },
+        el("label", {}, "Team name", name), el("label", {}, "Nationality", nation),
+        el("label", {}, "Owner", owner), orgLabel, save)));
+  });
+}
+
+// Calendar editing for each series: add races, reorder, remove. `calendars` maps series ID to track IDs and is edited in place.
+function calendarEditor(seriesList, tracks, calendars) {
+  const byId = Object.fromEntries(tracks.map(t => [t.id, t]));
+  return seriesList.map(s => {
+    const panel = el("section", { class: "panel" });
+    const draw = () => {
+      const list = calendars[s.id];
+      const add = el("select", { "aria-label": "Add a race to " + s.name }, el("option", { value: "" }, "Add a race…"), tracks.map(t => el("option", { value: t.id }, t.name + " (" + t.type.toLowerCase() + ")")));
+      add.addEventListener("change", () => { if (add.value) { list.push(Number(add.value)); draw(); } });
+      panel.replaceChildren(
+        el("p", { class: "crumb" }, s.crumb),
+        el("h2", {}, s.name, el("span", { class: "badge" }, list.length + (list.length === 1 ? " race" : " races"))),
+        list.length ? null : el("p", { class: "muted" }, "Every series needs at least one race."),
+        el("div", { class: "cal" }, list.map((id, i) => {
+          const up = el("button", { type: "button", class: "small ghost", "aria-label": "Move up", disabled: i === 0 }, "↑");
+          up.addEventListener("click", () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; draw(); });
+          const remove = el("button", { type: "button", class: "small ghost", "aria-label": "Remove" }, "✕");
+          remove.addEventListener("click", () => { list.splice(i, 1); draw(); });
+          return el("div", { class: "cal-row" }, el("span", {}, el("span", { class: "muted" }, (i + 1) + ". "), flag(byId[id].country), byId[id].name, trackTag(byId[id].type)), up, remove);
+        })),
+        el("div", { style: "margin-top:10px" }, add));
+    };
+    draw();
+    return panel;
+  });
+}
+
+// Series in pyramid order (by prestige), each by tier, with their "Pyramid › Series" label
+function orderedSeries(pyramids, series) {
+  const sorted = [...pyramids].sort((a, b) => b.prestige - a.prestige || a.id - b.id);
+  return sorted.flatMap(p => series.filter(s => s.pyramidId === p.id).sort((a, b) => a.tier - b.tier || a.id - b.id)
+    .map(s => ({ ...s, crumb: p.name + " › " + s.name })));
+}
+
+async function renderCalendars() {
+  offseasonHeader("Calendars", "set next season's races. Last season's are filled in; a new series needs its own.");
+  const [suggested, universe] = await Promise.all([api("/offseason/suggested-calendars"), api("/universe")]);
+  const calendars = Object.fromEntries(suggested.series.map(s => [s.id, [...s.tracks]]));
+  const confirm = el("button", { type: "button" }, "Confirm calendars and run the offseason");
+  confirm.addEventListener("click", () => act(confirm, async () => { view.tab = "standings"; refresh(await api("/offseason/calendars", { calendars })); }));
+  show(...calendarEditor(orderedSeries(universe.pyramids, universe.series), universe.tracks, calendars), el("div", { class: "actions" }, confirm));
+}
+
+// ------------------------------------------------------------------ building a universe
+
+function buildOwnPanel() {
+  const name = el("input", { id: "own-name", placeholder: "My universe", maxlength: 40 });
+  const year = el("input", { id: "own-year", type: "number", min: 1900, max: 2500, value: new Date().getFullYear() });
+  const go = el("button", { type: "button" }, "Build");
+  go.addEventListener("click", () => act(go, async () => refresh(await api("/new-universe", { name: name.value.trim(), year: Number(year.value) }))));
+  return el("section", { class: "panel" },
+    el("h2", {}, "Build your own"),
+    el("p", { class: "muted" }, "Design the pyramids, series, tracks and teams yourself. Drivers are generated for you."),
+    el("div", { class: "form" }, el("label", { for: "own-name" }, "Save name", name), el("label", { for: "own-year" }, "First season", year), go));
+}
+
+const field = (label, input) => el("label", {}, label, input);
+const numberInput = (value, attrs = {}) => el("input", { type: "number", value, ...attrs });
+const options = (items, value = i => i.id, text = i => i.name) => items.map(i => el("option", { value: value(i) }, text(i)));
+let nationalityList = null;
+async function nationalities() {
+  if (!nationalityList) nationalityList = await api("/nationalities");
+  return nationalityList;
+}
+
+// Forms for pyramids, scoring systems, series and tracks: in setup and at the offseason's additions pause
+async function structurePanels(universe, onChange) {
+  const nations = await nationalities();
+  const submit = (label, path, body) => {
+    const button = el("button", { type: "button" }, label);
+    button.addEventListener("click", () => act(button, async () => { onChange(await api(path, body())); toast(label.replace(/^Add /, "") + " added"); }));
+    return button;
+  };
+  const sortedPyramids = [...universe.pyramids].sort((a, b) => b.prestige - a.prestige);
+
+  // Pyramids
+  const pName = el("input", { maxlength: 60, placeholder: "Open Wheel" });
+  const pPrestige = numberInput(universe.pyramids.length ? 0.8 : 1, { step: 0.01, min: 0.01, max: 1, disabled: universe.pyramids.length === 0 });
+  const pKind = el("select", {}, el("option", { value: "DISTANCE" }, "Distance (km)"), el("option", { value: "LAPS" }, "Laps"));
+  const pValue = numberInput(300, { min: 1 });
+  const pyramids = el("section", { class: "panel" }, el("h2", {}, "Pyramids"),
+    el("p", { class: "muted" }, "A ladder of series. The first pyramid has prestige 1; later ones sit below it."),
+    el("ul", { class: "list" }, sortedPyramids.map(p => el("li", {}, el("span", {}, el("span", { class: "code" }, p.abbreviation), el("span", { class: "name" }, p.name)),
+      el("span", { class: "muted" }, "prestige " + p.prestige + " · " + (p.lengthKind === "LAPS" ? p.lengthValue + " laps" : p.lengthValue / 1000 + " km"))))),
+    el("div", { class: "form" }, field("Name", pName), field("Prestige", pPrestige), field("Race length", pKind), field("Length", pValue),
+      submit("Add pyramid", "/universe/pyramid", () => ({ name: pName.value.trim(), prestige: Number(pPrestige.value),
+        lengthKind: pKind.value, lengthValue: pKind.value === "LAPS" ? Number(pValue.value) : Math.round(Number(pValue.value) * 1000) }))));
+
+  // Scoring systems
+  const sName = el("input", { maxlength: 60, placeholder: "Standard" });
+  const sPoints = el("input", { value: "20, 15, 12, 10, 8, 6, 4, 3, 2, 1" });
+  const sPole = numberInput(0, { min: 0 });
+  const sFast = numberInput(0, { min: 0 });
+  const sCut = numberInput(10, { min: 0 });
+  const scoring = el("section", { class: "panel" }, el("h2", {}, "Scoring systems"),
+    el("ul", { class: "list" }, universe.scoringSystems.map(s => el("li", {}, el("span", {}, s.name),
+      el("span", { class: "muted" }, s.points.join("-") + (s.pole ? " · pole +" + s.pole : "") + (s.fastestLap ? " · fastest lap +" + s.fastestLap + " (top " + s.fastestLapCutoff + ")" : ""))))),
+    el("div", { class: "form" }, field("Name", sName), field("Points by position", sPoints), field("Pole bonus", sPole), field("Fastest lap bonus", sFast), field("Fastest lap: top", sCut),
+      submit("Add scoring system", "/universe/scoring", () => ({ name: sName.value.trim(), points: sPoints.value.split(/[,\s]+/).filter(Boolean).map(Number),
+        pole: Number(sPole.value), fastestLap: Number(sFast.value), fastestLapCutoff: Number(sCut.value) }))));
+
+  // Series
+  const rName = el("input", { maxlength: 60, placeholder: "Premier Series" });
+  const rPyramid = el("select", {}, options(sortedPyramids));
+  const rTier = numberInput(1, { min: 1 });
+  const rCars = numberInput(2, { min: 1 });
+  const rMin = numberInput(Math.max(8, universe.minTeamsFloor), { min: universe.minTeamsFloor });
+  const rMax = numberInput(12, { min: 1 });
+  const rScoring = el("select", {}, options(universe.scoringSystems));
+  const seriesPanel = el("section", { class: "panel" }, el("h2", {}, "Series"),
+    el("p", { class: "muted" }, "Tier 1 is the top of its pyramid; each lower tier needs the one above it."),
+    el("ul", { class: "list" }, orderedSeries(universe.pyramids, universe.series).map(s => el("li", {},
+      el("span", {}, el("span", { class: "tier" }, s.tier), " " + s.crumb),
+      el("span", { class: "muted" }, s.carsPerTeam + " cars · " + s.minTeams + "–" + s.maxTeams + " teams · " + s.teams + " so far")))),
+    universe.pyramids.length && universe.scoringSystems.length
+      ? el("div", { class: "form" }, field("Name", rName), field("Pyramid", rPyramid), field("Tier", rTier), field("Cars per team", rCars),
+          field("Minimum teams", rMin), field("Maximum teams", rMax), field("Scoring", rScoring),
+          submit("Add series", "/universe/series", () => ({ name: rName.value.trim(), pyramidId: Number(rPyramid.value), tier: Number(rTier.value), carsPerTeam: Number(rCars.value),
+            minTeams: Number(rMin.value), maxTeams: Number(rMax.value), scoringSystemId: Number(rScoring.value) })))
+      : el("p", { class: "muted" }, "Add a pyramid and a scoring system first."));
+
+  // Tracks
+  const tName = el("input", { maxlength: 60, placeholder: "Lakeside Park" });
+  const tCountry = el("select", {}, options(nations, n => n.code));
+  const tType = el("select", {}, ["ROAD", "STREET", "OVAL"].map(t => el("option", { value: t }, t.toLowerCase())));
+  const tLength = numberInput(4.5, { step: 0.001, min: 0.1 });
+  const tracksPanel = el("section", { class: "panel" }, el("h2", {}, "Tracks"),
+    el("div", { class: "cal" }, universe.tracks.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.country), t.name, trackTag(t.type)), el("span", { class: "muted" }, (t.lengthMetres / 1000).toFixed(3) + " km")))),
+    el("div", { class: "form", style: "margin-top:12px" }, field("Name", tName), field("Country", tCountry), field("Type", tType), field("Length (km)", tLength),
+      submit("Add track", "/universe/track", () => ({ name: tName.value.trim(), country: tCountry.value, type: tType.value, lengthMetres: Math.round(Number(tLength.value) * 1000) }))));
+
+  return [pyramids, scoring, seriesPanel, tracksPanel];
+}
+
+async function renderSetup(universe) {
+  universe = universe || await api("/universe");
+  const rerender = next => { app.replaceChildren(); renderSetup(next); refreshHeaderOnly(); };
+  const nations = await nationalities();
+  show(el("h1", {}, "Build your universe"),
+    el("p", { class: "sub" }, "Lay out the pyramids and series, add tracks and teams, then generate the drivers. Nothing can be deleted, so take a moment over each addition."));
+  if (universe.drivers === 0) show(...await structurePanels(universe, rerender));
+
+  // Teams
+  if (universe.series.length) {
+    const ordered = orderedSeries(universe.pyramids, universe.series);
+    const tName = el("input", { maxlength: 60, placeholder: "Team name" });
+    const tSeries = el("select", {}, ordered.map(s => el("option", { value: s.id }, s.crumb + " (" + s.teams + "/" + s.maxTeams + ")")));
+    const tNation = el("select", {}, options(nations, n => n.code));
+    const tOwner = el("select", {}, el("option", { value: "" }, "A new organization…"), options(universe.organizations));
+    const tOrg = el("input", { maxlength: 60, placeholder: "Organization name" });
+    const orgLabel = field("New organization", tOrg);
+    tOwner.addEventListener("change", () => { orgLabel.hidden = tOwner.value !== ""; });
+    const add = el("button", { type: "button" }, "Add team");
+    add.addEventListener("click", () => act(add, async () => {
+      const body = { seriesId: Number(tSeries.value), name: tName.value.trim(), nationality: tNation.value };
+      if (tOwner.value === "") body.organizationName = tOrg.value.trim();
+      else body.organizationId = Number(tOwner.value);
+      rerender(await api("/setup/team", body));
+      toast("Team added");
+    }));
+    const teamsBySeries = ordered.map(s => el("div", {}, el("p", { class: "crumb", style: "margin-top:10px" }, s.crumb + " · " + s.teams + " of " + s.minTeams + "–" + s.maxTeams + " teams"),
+      el("div", { class: "cal" }, universe.teams.filter(t => t.seriesId === s.id).map(t => el("div", { class: "cal-row" },
+        el("span", {}, flag(t.nationality), t.name, el("span", { class: "name" }, universe.organizations.find(o => o.id === t.organizationId)?.name || "")))))));
+    show(el("section", { class: "panel" }, el("h2", {}, "Teams"),
+      el("p", { class: "muted" }, "Each series needs at least its minimum. Ratings and car strengths are rolled; a new organization gets a rolled management style and starting money."),
+      teamsBySeries,
+      universe.canAddTeams ? el("div", { class: "form", style: "margin-top:14px" }, field("Team name", tName), field("Series", tSeries), field("Nationality", tNation), field("Owner", tOwner), orgLabel, add) : null));
+  }
+
+  // Drivers
+  const generate = el("button", { type: "button", disabled: !universe.canGenerateDrivers }, "Generate drivers and fill the grids");
+  generate.addEventListener("click", () => act(generate, async () => {
+    if (!confirm("Generate the drivers? After this, the universe's structure and teams are fixed until the first offseason.")) return;
+    rerender(await api("/setup/generate-drivers", {}));
+  }));
+  show(el("section", { class: "panel flag" }, el("h2", {}, "Drivers"),
+    universe.drivers ? el("p", {}, universe.drivers + " drivers generated; every race seat and reserve place the market could fill is signed.")
+      : el("p", { class: "muted" }, universe.canGenerateDrivers ? "Ready: enough drivers for every seat, reserve place and a few spare, signed by the market."
+          : "Every series needs its minimum number of teams, and the universe needs at least one track."),
+    universe.drivers ? null : generate));
+
+  // Calendars and the start
+  if (universe.canStart) {
+    const calendars = Object.fromEntries(universe.series.map(s => [s.id, []]));
+    const start = el("button", { type: "button" }, "Lights out: start the first season");
+    start.addEventListener("click", () => act(start, async () => refresh(await api("/setup/start", { calendars }))));
+    show(el("h2", { style: "margin-top:24px" }, "First season calendars"),
+      ...calendarEditor(orderedSeries(universe.pyramids, universe.series), universe.tracks, calendars), el("div", { class: "actions" }, start));
+  }
+}
+
+async function refreshHeaderOnly() {
+  try { state = await api("/state"); } catch (e) { /* keep the old header */ }
+}
+
+function renderStuck() {
+  const go = el("button", { type: "button" }, "Continue the offseason");
+  go.addEventListener("click", () => act(go, async () => refresh(await api("/offseason/advance", {}))));
+  show(el("h1", {}, "Offseason"), el("section", { class: "panel" }, el("p", {}, "The offseason is part-way through a step."), go));
+}
+
+// ------------------------------------------------------------------ charts
+
+const SVG = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs = {}, ...children) => {
+  const node = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  for (const c of children) node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return node;
+};
+function niceTicks(min, max, count = 4) {
+  const span = max - min || 1;
+  const step = Math.pow(10, Math.floor(Math.log10(span / count)));
+  const unit = [1, 2, 2.5, 5, 10].map(m => m * step).find(s => span / s <= count + 1) || step * 10;
+  const ticks = [];
+  for (let v = Math.floor(min / unit) * unit; v <= max + 1e-9; v += unit) ticks.push(Math.round(v * 1000) / 1000);
+  return ticks;
+}
+
+// A line chart: labels along x, one line per series (colour slot fixed per series),
+// recessive grid, an optional zero line and dashed reference line, and a crosshair
+// tooltip. A legend appears for two or more lines; one line is named by its title.
+function lineChart({ labels, series, format = v => v, zero = false, reference = null, height = 240 }) {
+  const width = 760, left = 52, right = 16, top = 12, bottom = 26;
+  const values = series.flatMap(s => s.values).concat(zero ? [0] : []).concat(reference ? [reference.value] : []);
+  let min = Math.min(...values), max = Math.max(...values);
+  if (min === max) { min -= 1; max += 1; }
+  const ticks = niceTicks(min, max);
+  min = Math.min(min, ticks[0]); max = Math.max(max, ticks[ticks.length - 1]);
+  const x = i => left + (labels.length === 1 ? (width - left - right) / 2 : i * (width - left - right) / (labels.length - 1));
+  const y = v => top + (max - v) * (height - top - bottom) / (max - min);
+  const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": series.map(s => s.name).join(", ") });
+  const grid = svgEl("g", { class: "grid" }), axis = svgEl("g", { class: "axis" });
+  for (const t of ticks) {
+    grid.append(svgEl("line", { x1: left, x2: width - right, y1: y(t), y2: y(t) }));
+    axis.append(svgEl("text", { x: left - 8, y: y(t) + 4, "text-anchor": "end" }, format(t)));
+  }
+  const every = Math.max(1, Math.ceil(labels.length / 8));
+  labels.forEach((l, i) => { if (i % every === 0 || i === labels.length - 1) axis.append(svgEl("text", { x: x(i), y: height - 6, "text-anchor": "middle" }, l.split(" ")[0])); });
+  svg.append(grid, axis);
+  if (zero && min < 0) svg.append(svgEl("line", { class: "zero", x1: left, x2: width - right, y1: y(0), y2: y(0) }));
+  if (reference) {
+    svg.append(svgEl("line", { class: "ref", x1: left, x2: width - right, y1: y(reference.value), y2: y(reference.value) }),
+      svgEl("text", { class: "ref-label", x: width - right, y: y(reference.value) - 6, "text-anchor": "end" }, reference.label));
+  }
+  const lines = svgEl("g", { class: "series" });
+  series.forEach((s, n) => lines.append(svgEl("path", { d: s.values.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join(" "), stroke: `var(--series-${n + 1})` })));
+  svg.append(lines);
+  // Hover: crosshair, dots and a tooltip for the nearest label
+  const cross = svgEl("line", { class: "cross", y1: top, y2: height - bottom, visibility: "hidden" });
+  const dots = series.map((s, n) => svgEl("circle", { class: "dot", r: 5, fill: `var(--series-${n + 1})`, visibility: "hidden" }));
+  svg.append(cross, ...dots);
+  const tip = el("div", { class: "tip", hidden: true });
+  const wrap = el("div", { class: "chart" }, svg, tip);
+  const hit = svgEl("rect", { x: left, y: top, width: width - left - right, height: height - top - bottom, fill: "transparent" });
+  svg.append(hit);
+  const showAt = event => {
+    const box = svg.getBoundingClientRect();
+    const px = (event.clientX - box.left) * width / box.width;
+    const i = Math.max(0, Math.min(labels.length - 1, Math.round(labels.length === 1 ? 0 : (px - left) / ((width - left - right) / (labels.length - 1)))));
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    dots.forEach((d, n) => { d.setAttribute("cx", x(i)); d.setAttribute("cy", y(series[n].values[i])); d.setAttribute("visibility", "visible"); });
+    const order = series.map((s, n) => ({ s, n })).sort((a, b) => b.s.values[i] - a.s.values[i]);
+    tip.replaceChildren(el("b", {}, labels[i]), ...order.map(({ s, n }) => el("div", {},
+      el("span", {}, series.length > 1 ? el("i", { style: `display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--series-${n + 1})` }) : null, s.name),
+      el("span", {}, format(s.values[i])))));
+    tip.hidden = false;
+    const tipX = x(i) * box.width / width;
+    tip.style.left = Math.min(box.width - tip.offsetWidth, Math.max(0, tipX + 12)) + "px";
+    tip.style.top = "4px";
+  };
+  hit.addEventListener("mousemove", showAt);
+  hit.addEventListener("mouseleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dots.forEach(d => d.setAttribute("visibility", "hidden")); });
+  const legend = series.length > 1 ? el("div", { class: "legend" }, series.map((s, n) => el("span", {}, el("i", { style: `background:var(--series-${n + 1})` }), s.name))) : null;
+  return el("div", {}, wrap, legend);
+}
+
+// Points after each race for the season's top five, if two or more races have run
+async function pointsChart(seriesId, year) {
+  const data = await api("/points-progression?series=" + seriesId + "&year=" + year);
+  if (data.races.length < 2 || data.lines.length < 2) return null;
+  return el("div", {}, el("h2", { style: "margin-top:4px" }, "Title fight"),
+    lineChart({ labels: data.races, series: data.lines.map(l => ({ name: l.code + " " + l.name, values: l.points })), format: v => v + " pts" }));
+}
+
+const moneyText = v => { const a = Math.abs(v); return (v < 0 ? "−" : "") + "$" + (a >= 1e6 ? (a / 1e6).toFixed(1) + "M" : a >= 1e3 ? Math.round(a / 1e3) + "k" : a); };
+
+// ------------------------------------------------------------------ browsing
+
+const stat = (label, value) => el("div", { class: "stat" }, el("b", {}, value), el("span", {}, label));
+const fact = (label, value) => value === null || value === undefined || value === "" ? null : el("span", {}, label + " ", el("b", {}, value));
+
+async function renderDrivers() {
+  const filters = [["all", "Active"], ["racing", "Racing"], ["reserve", "Reserves"], ["academy", "Academy"], ["free", "Free agents"], ["retired", "Retired"]];
+  view.driverFilter = view.driverFilter || "all";
+  const search = el("input", { type: "search", placeholder: "Search by name or code", "aria-label": "Search drivers", value: view.driverSearch || "" });
+  const tabs = el("div", { class: "tabs" });
+  const body = el("div", {});
+  const load = async () => {
+    tabs.replaceChildren(...filters.map(([key, label]) => {
+      const b = el("button", { type: "button", "aria-selected": String(view.driverFilter === key) }, label);
+      b.addEventListener("click", () => { view.driverFilter = key; load(); });
+      return b;
+    }));
+    const rows = await api("/drivers?filter=" + view.driverFilter + "&q=" + encodeURIComponent(search.value));
+    body.replaceChildren(el("p", { class: "muted" }, rows.length + (rows.length === 1 ? " driver" : " drivers")),
+      table([{ label: "No." }, { label: "Driver" }, { label: "Age", num: true }, { label: "Seat" }, { label: "Academy" }, { label: "Wins", num: true }, { label: "Titles", num: true }],
+        rows.map(d => el("tr", {},
+          el("td", {}, plate(d.number)),
+          el("td", {}, flag(d.nationality), driverA(d.id, el("span", { class: "code" }, d.code), el("span", { class: "name" }, d.name))),
+          el("td", { class: "num" }, d.age),
+          el("td", { class: "muted" }, d.team ? teamA(d.teamId, d.team) : d.role, d.series ? " · " + d.series : ""),
+          el("td", { class: "muted" }, d.academy || ""),
+          el("td", { class: "num" }, d.wins), el("td", { class: "num pts" }, d.titles || "")))));
+  };
+  let timer;
+  search.addEventListener("input", () => { view.driverSearch = search.value; clearTimeout(timer); timer = setTimeout(load, 200); });
+  show(el("h1", {}, "Drivers"), el("section", { class: "panel" }, el("div", { class: "actions", style: "margin-bottom:10px" }, search), tabs, body));
+  await load();
+}
+
+async function renderDriver(id) {
+  const d = await api("/driver?id=" + id);
+  const s = d.stats;
+  show(
+    el("p", { class: "crumb" }, link("#/drivers", "Drivers")),
+    el("h1", {}, flag(d.nationality), d.name, " ", d.number ? plate(d.number) : null),
+    el("p", { class: "facts" },
+      fact("Code", d.code), fact("Nationality", d.nationalityName), fact(d.retired ? "Retired at" : "Age", d.age), fact("Born", d.born), fact("Debut", d.debut),
+      fact("Retired", d.retired)),
+    el("p", { class: "facts" },
+      d.raceTeam ? el("span", {}, "Races for ", teamChip(d.raceTeam)) : (d.retired ? null : el("span", {}, el("b", {}, "Free agent"))),
+      d.reserveTeam ? el("span", {}, "Reserve for ", teamChip(d.reserveTeam)) : null,
+      d.academy ? el("span", {}, "Academy: ", orgA(d.academy.id, d.academy.name)) : null),
+    d.inducted ? el("p", { class: "facts" }, el("span", { class: "tag purple" }, "Hall of Fame"), link("#/fame", "Inducted " + d.retired)) : null,
+    el("div", { class: "stats" }, stat("Titles", s.titles), stat("Wins", s.wins), stat("Podiums", s.podiums), stat("Poles", s.poles),
+      stat("Fastest laps", s.fastestLaps), stat("Starts", s.starts), stat("Points", s.points),
+      stat("Hall of Fame pts", el("span", { class: d.hallOfFamePoints >= d.hallOfFameThreshold ? "time-purple" : "" }, d.hallOfFamePoints + " / " + d.hallOfFameThreshold))),
+    el("section", { class: "panel" }, el("h2", {}, "Seasons"),
+      d.seasons.length ? table([{ label: "Year" }, { label: "Series" }, { label: "Team" }, { label: "Races", num: true }, { label: "Wins", num: true }, { label: "Pts", num: true }, { label: "Pos", num: true }],
+        [...d.seasons].reverse().map(r => el("tr", { class: posClass(r.position) },
+          el("td", {}, r.year), el("td", {}, r.final ? link("#/table/" + r.seriesId + "/" + r.year, r.series) : r.series),
+          el("td", {}, ...r.teams.map(teamChip)), el("td", { class: "num" }, r.races), el("td", { class: "num" }, r.wins), el("td", { class: "num pts" }, r.points),
+          el("td", { class: "num" }, r.final ? (r.position ?? "–") : "live"))))
+        : el("p", { class: "muted" }, "No races yet.")),
+    el("section", { class: "panel" }, el("h2", {}, "Contracts"),
+      d.contracts.length ? table([{ label: "Type" }, { label: "Team" }, { label: "From" }, { label: "To" }, { label: "Salary", num: true }, { label: "" }],
+        [...d.contracts].reverse().map(c => el("tr", {}, el("td", {}, c.type), el("td", {}, teamChip(c.team)), el("td", {}, c.from), el("td", {}, c.to),
+          el("td", { class: "num" }, money(c.salary)),
+          el("td", { class: "muted" }, [c.payDriver ? "pay driver" : null, c.releaseClause ? "release clause" : null, c.subsidizedBy ? "subsidized by " + c.subsidizedBy : null].filter(Boolean).join(" · ")))))
+        : el("p", { class: "muted" }, "No contracts yet.")),
+    d.headToHeads.length ? el("section", { class: "panel" }, el("h2", {}, "Against teammates"),
+      el("p", { class: "muted" }, "Qualifying, race finishes and points when both started for the same team (" + d.name.split(" ").slice(-1)[0] + " first)."),
+      table([{ label: "Teammate" }, { label: "Team" }, { label: "Years" }, { label: "Races", num: true }, { label: "Qualifying", num: true }, { label: "Races ahead", num: true }, { label: "Points", num: true }],
+        d.headToHeads.map(h => el("tr", {}, el("td", {}, driverChip(h.teammate)), el("td", {}, teamChip(h.team)), el("td", {}, h.years), el("td", { class: "num" }, h.races),
+          el("td", { class: "num" }, h.qualifying), el("td", { class: "num pts" + (h.won ? " " : "") }, h.race), el("td", { class: "num" }, h.points))))) : null,
+    d.rivals.length ? el("section", { class: "panel" }, el("h2", {}, "Rivals"),
+      el("ul", { class: "list" }, d.rivals.map(r => el("li", {}, el("span", {}, driverChip(r.rival), r.teammates ? el("span", { class: "tag road" }, "teammates") : null),
+        el("span", { class: "muted" }, r.closeFights + " close fights" + (r.titleFights.length ? " · title fights: " + r.titleFights.join(", ") : "")))))) : null,
+    d.academies.length ? el("section", { class: "panel" }, el("h2", {}, "Academies"),
+      table([{ label: "Organization" }, { label: "Joined" }, { label: "Left" }],
+        d.academies.map(a => el("tr", {}, el("td", {}, orgA(a.organization.id, a.organization.name)), el("td", {}, a.joined), el("td", {}, a.left))))) : null);
+}
+
+async function renderTeams() {
+  const teams = await api("/teams");
+  const active = teams.filter(t => t.active);
+  const folded = teams.filter(t => !t.active);
+  const sections = orderedSeries(state.pyramids, state.series).map(s => {
+    const list = active.filter(t => t.seriesId === s.id);
+    return el("section", { class: "panel" }, el("p", { class: "crumb" }, s.crumb), el("h2", {}, s.name, el("span", { class: "badge" }, list.length + " teams")),
+      el("div", { class: "cal" }, list.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.nationality), teamA(t.id, t.name)),
+        el("span", { class: "muted", style: "flex:0" }, orgA(t.organization.id, t.organization.name))))));
+  });
+  show(el("h1", {}, "Teams"), el("p", { class: "sub" }, link("#/orgs", "All organizations and their money →")), ...sections,
+    folded.length ? el("section", { class: "panel" }, el("h2", {}, "Folded"),
+      el("div", { class: "cal" }, folded.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.nationality), teamA(t.id, t.name), el("span", { class: "name" }, t.series)),
+        el("span", { class: "muted", style: "flex:0" }, t.years))))) : null);
+}
+
+async function renderTeam(id) {
+  const t = await api("/team?id=" + id);
+  show(
+    el("p", { class: "crumb" }, link("#/teams", "Teams"), " › " + t.pyramid + " › " + t.series),
+    el("h1", {}, flag(t.nationality), t.name),
+    el("p", { class: "facts" }, el("span", {}, "Owned by ", orgA(t.organization.id, t.organization.name)), fact("Nationality", t.nationalityName),
+      fact("Tier", t.tier), fact("Since", t.firstSeason), fact("Folded", t.folded)),
+    el("div", { class: "grid" },
+      el("section", { class: "panel" }, el("h2", {}, "Drivers"), t.drivers.length ? el("div", { class: "chips" }, t.drivers.map(driverChip)) : el("p", { class: "muted" }, "None signed.")),
+      t.reserves.length ? el("section", { class: "panel" }, el("h2", {}, "Reserves"), el("div", { class: "chips" }, t.reserves.map(driverChip))) : null),
+    el("section", { class: "panel" }, el("h2", {}, "Seasons"),
+      t.seasons.length ? table([{ label: "Year" }, { label: "Drivers" }, { label: "Wins", num: true }, { label: "Pts", num: true }, { label: "Pos", num: true }],
+        [...t.seasons].reverse().map(r => el("tr", { class: posClass(r.position) }, el("td", {}, r.final ? link("#/table/" + t.seriesId + "/" + r.year, r.year) : r.year),
+          el("td", {}, el("div", { class: "chips" }, r.drivers.map(driverChip))), el("td", { class: "num" }, r.wins), el("td", { class: "num pts" }, r.points),
+          el("td", { class: "num" }, r.final ? (r.position ?? "–") : "live"))))
+        : el("p", { class: "muted" }, "No races yet.")),
+    t.allDrivers.length ? el("section", { class: "panel" }, el("h2", {}, "Everyone who has raced for " + t.name), el("div", { class: "chips" }, t.allDrivers.map(driverChip))) : null);
+}
+
+async function renderOrgs() {
+  const orgs = await api("/organizations");
+  show(el("p", { class: "crumb" }, link("#/teams", "Teams")), el("h1", {}, "Organizations"),
+    el("section", { class: "panel" }, table([{ label: "Organization" }, { label: "Style" }, { label: "Teams", num: true }, { label: "Balance", num: true }],
+      orgs.filter(o => o.active).sort((a, b) => b.balance - a.balance).map(o => el("tr", {}, el("td", {}, orgA(o.id, o.name)), el("td", { class: "muted" }, o.style),
+        el("td", { class: "num" }, o.teams), el("td", { class: "num" }, money(o.balance)))))));
+}
+
+async function renderOrg(id) {
+  const o = await api("/organization?id=" + id);
+  const lines = ["Tier income", "Prize money", "Sponsorship", "Subsidies received", "Salaries", "Net"];
+  show(
+    el("p", { class: "crumb" }, link("#/orgs", "Organizations")),
+    el("h1", {}, o.name),
+    el("p", { class: "facts" }, fact("Management", o.style), fact("Founded", o.founded), o.active ? null : fact("Inactive since", o.inactiveSince)),
+    el("div", { class: "stats" }, stat("Balance", money(o.balance)), o.debtThreshold !== null ? stat("Cuts below", money(-o.debtThreshold)) : null,
+      stat("Teams", o.teams.filter(t => t.active).length), stat("Academy", o.academy.length)),
+    el("div", { class: "grid" },
+      el("section", { class: "panel" }, el("h2", {}, "Teams"), el("div", { class: "cal" }, o.teams.map(t => el("div", { class: "cal-row" },
+        el("span", {}, flag(t.nationality), teamA(t.id, t.name), el("span", { class: "name" }, t.series)), el("span", { class: "muted", style: "flex:0" }, t.active ? "" : "folded"))))),
+      el("section", { class: "panel" }, el("h2", {}, "Academy"), o.academy.length ? el("div", { class: "chips" }, o.academy.map(driverChip)) : el("p", { class: "muted" }, "Nobody at the moment."))),
+    o.finances.length ? el("section", { class: "panel" }, el("h2", {}, "Balance"),
+      lineChart({ labels: ["Start", ...o.finances.map(f => String(f.year))], series: [{ name: "Balance", values: [o.startingBalance, ...o.finances.map(f => f.closingBalance)] }],
+        format: moneyText, zero: true, reference: o.debtThreshold !== null ? { value: -o.debtThreshold, label: "Cuts below " + moneyText(-o.debtThreshold) } : null })) : null,
+    el("section", { class: "panel" }, el("h2", {}, "Finances"),
+      o.finances.length ? [...o.finances].reverse().map(f => el("div", { style: "margin-bottom:16px" },
+        el("p", { class: "crumb" }, f.year + " · net ", money(f.net, true), " · closing balance ", money(f.closingBalance), f.subsidiesPaid ? " · academy subsidies paid " : "", f.subsidiesPaid ? money(-f.subsidiesPaid) : ""),
+        table([{ label: "Team" }, ...lines.map(l => ({ label: l, num: true }))],
+          f.teams.map(t => el("tr", {}, el("td", {}, teamChip(t.team)), el("td", { class: "num" }, money(t.tierIncome)), el("td", { class: "num" }, money(t.prizeMoney)),
+            el("td", { class: "num" }, money(t.sponsorship)), el("td", { class: "num" }, money(t.subsidiesReceived)), el("td", { class: "num" }, money(-t.salaries)),
+            el("td", { class: "num pts" }, money(t.net, true)))))))
+        : el("p", { class: "muted" }, "No seasons settled yet. Finances are settled at the start of each offseason.")));
+}
+
+async function renderHistory() {
+  const seasons = await api("/history");
+  show(el("h1", {}, "History"));
+  if (!seasons.length) return show(el("p", { class: "sub" }, "No season has finished yet."));
+  const order = orderedSeries(state.pyramids, state.series).map(s => s.id);
+  for (const season of seasons) {
+    const champions = [...season.champions].sort((a, b) => order.indexOf(a.seriesId) - order.indexOf(b.seriesId));
+    show(el("section", { class: "panel season-card" }, el("h2", {}, season.year),
+      el("div", { class: "champions" }, champions.map(c => el("div", { class: "champion" },
+        el("div", { class: "series" }, link("#/table/" + c.seriesId + "/" + season.year, (state.pyramids.length > 1 ? pyramidName(c.pyramidId) + " › " : "") + c.series)),
+        el("div", { class: "who" }, flag(c.driver.nationality), driverA(c.driver.id, c.driver.name)),
+        el("div", { class: "team" }, c.driverPoints + " pts · Teams: ", flag(c.team.nationality), teamA(c.team.id, c.team.name), " (" + c.teamPoints + ")"))))));
+  }
+}
+
+async function renderTable(seriesId, year) {
+  const data = await api("/final-table?series=" + seriesId + "&year=" + year);
+  const series = state.series.find(s => s.id === seriesId);
+  show(
+    el("p", { class: "crumb" }, link("#/history", "History"), series ? " › " + pyramidName(series.pyramidId) : ""),
+    el("h1", {}, data.year + " " + data.series),
+    await pointsChart(seriesId, year).then(c => c ? el("section", { class: "panel" }, c) : null).catch(() => null),
+    el("div", { class: "grid" },
+      el("section", { class: "panel" }, el("h2", {}, "Drivers"), table([{ label: "Pos" }, { label: "No." }, { label: "Driver" }, { label: "Pts", num: true }],
+        data.drivers.map(d => el("tr", { class: posClass(d.position) }, el("td", { class: "pos" }, d.position), el("td", {}, plate(d.number)),
+          el("td", {}, flag(d.nationality), driverA(d.id, el("span", { class: "code" }, d.code), el("span", { class: "name" }, d.name))), el("td", { class: "num pts" }, d.points))))),
+      el("section", { class: "panel" }, el("h2", {}, "Teams"), table([{ label: "Pos" }, { label: "Team" }, { label: "Pts", num: true }],
+        data.teams.map(t => el("tr", { class: posClass(t.position) }, el("td", { class: "pos" }, t.position), el("td", {}, flag(t.nationality), teamA(t.id, t.name)),
+          el("td", { class: "num pts" }, t.points)))))));
+}
+
+const newsItem = item => el("li", { class: "news" },
+  el("span", {}, item.headline),
+  item.drivers.length || item.teams.length ? el("span", { class: "chips" }, item.drivers.map(driverChip), item.teams.map(teamChip)) : null);
+
+// The newest few stories, filled in when they arrive
+function latestPanel() {
+  const panel = el("section", { class: "panel" }, el("h2", {}, "Latest"), el("p", { class: "muted" }, "Loading…"));
+  api("/news").then(data => {
+    const items = data.items.slice(-6).reverse();
+    if (!items.length) { panel.remove(); return; }
+    panel.replaceChildren(el("h2", {}, "Latest", " ", link("#/news", el("span", { class: "badge" }, "All news"))), el("ul", { class: "list" }, items.map(newsItem)));
+  }).catch(() => panel.remove());
+  return panel;
+}
+
+async function renderNews() {
+  const data = await api("/news" + (view.newsYear ? "?year=" + view.newsYear : ""));
+  const picker = el("select", { "aria-label": "Season" }, [...data.years].reverse().map(y => el("option", { value: y, selected: y === data.year }, y)));
+  picker.addEventListener("change", () => { view.newsYear = Number(picker.value); render(); });
+  const groups = [];
+  let current = null;
+  for (const item of data.items) {
+    const title = item.section === "preseason" ? "Before the season" : item.section === "champions" ? "Champions" : "Round " + item.round;
+    if (!current || current.title !== title) { current = { title, items: [] }; groups.push(current); }
+    current.items.push(item);
+  }
+  show(el("h1", {}, data.year + " news"), el("div", { class: "actions", style: "margin-bottom:16px" }, picker),
+    groups.length ? groups.reverse().map(g => el("section", { class: "panel" + (g.title === "Champions" ? " flag" : "") }, el("h2", {}, g.title),
+      el("ul", { class: "list" }, g.items.map(newsItem))))
+      : el("p", { class: "sub" }, "Nothing has happened yet."));
+}
+
+async function renderFame() {
+  const data = await api("/hall-of-fame");
+  const rows = (list, inducted) => table([{ label: "" }, { label: "Driver" }, { label: "Career" }, { label: "Titles", num: true }, { label: "Wins", num: true },
+      { label: "Podiums", num: true }, { label: "Poles", num: true }, { label: inducted ? "Inducted" : "", num: true }, { label: "HoF pts", num: true }],
+    list.map((r, i) => el("tr", { class: posClass(i + 1) }, el("td", { class: "pos" }, i + 1),
+      el("td", {}, flag(r.nationality), driverA(r.id, el("span", { class: "code" }, r.code), el("span", { class: "name" }, r.name))),
+      el("td", { class: "muted" }, r.career), el("td", { class: "num" }, r.titles), el("td", { class: "num" }, r.wins), el("td", { class: "num" }, r.podiums),
+      el("td", { class: "num" }, r.poles), el("td", { class: "num" }, r.inducted ?? ""), el("td", { class: "num pts" }, r.points))));
+  show(el("h1", {}, "Hall of Fame"),
+    el("p", { class: "sub" }, "Careers scored by achievement: a title 15, a win 3, a podium 1, a pole 0.5, a fastest lap 0.25, each weighted by the series' standing (the top tier of the top pyramid counts in full). Retired drivers with " + data.threshold + " or more are inducted."),
+    el("section", { class: "panel flag" }, el("h2", {}, "Inductees"), data.inductees.length ? rows(data.inductees, true) : el("p", { class: "muted" }, "Nobody has been inducted yet.")),
+    el("section", { class: "panel" }, el("h2", {}, "On course"), el("p", { class: "muted" }, "Active drivers already past the line; they'll be inducted when they retire."),
+      data.watchList.length ? rows(data.watchList, false) : el("p", { class: "muted" }, "Nobody yet.")));
+}
+
+async function renderRecords() {
+  const filter = el("select", { "aria-label": "Series" }, el("option", { value: "" }, "All series"),
+    orderedSeries(state.pyramids, state.series).map(s => el("option", { value: s.id, selected: view.recordSeries === s.id }, s.crumb)));
+  const body = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  const load = async () => {
+    const data = await api("/records" + (filter.value ? "?series=" + filter.value : ""));
+    const board = (b, drivers) => el("section", { class: "panel" }, el("h2", {}, b.label),
+      b.rows.length ? table([{ label: "" }, { label: drivers ? "Driver" : "Team" }, { label: b.label, num: true }],
+        b.rows.map(r => el("tr", { class: posClass(r.place) }, el("td", { class: "pos" }, r.place),
+          el("td", {}, flag(r.nationality), drivers ? driverA(r.id, el("span", { class: "code" }, r.code), el("span", { class: "name" }, r.name)) : teamA(r.id, r.name),
+            drivers && r.active ? el("span", { class: "tag road" }, "active") : null),
+          el("td", { class: "num pts" }, r.value))))
+        : el("p", { class: "muted" }, "Nobody yet."));
+    body.replaceChildren(
+      data.singles.length ? el("section", { class: "panel flag" }, el("h2", {}, "Landmarks"),
+        el("ul", { class: "list" }, data.singles.map(r => el("li", {}, el("span", {}, el("b", {}, r.label + ": "), flag(r.driver.nationality), driverA(r.driver.id, r.driver.name)),
+          el("span", { class: "muted" }, r.detail))))) : el("p", { class: "muted" }, "No races yet."),
+      data.rivalries && data.rivalries.length ? el("section", { class: "panel" }, el("h2", {}, "Greatest rivalries"),
+        el("p", { class: "muted" }, "Close fights at the front and championship one-twos, top tiers counting most."),
+        el("ul", { class: "list" }, data.rivalries.map(r => el("li", {}, el("span", {}, driverChip(r.driver), " vs ", driverChip(r.rival), r.teammates ? el("span", { class: "tag road" }, "teammates") : null),
+          el("span", { class: "muted" }, r.closeFights + " close fights" + (r.titleFights.length ? " · title fights: " + r.titleFights.join(", ") : "")))))) : null,
+      el("h2", { style: "margin-top:8px" }, "Drivers"), el("div", { class: "grid" }, data.drivers.map(b => board(b, true))),
+      el("h2", {}, "Teams"), el("div", { class: "grid" }, data.teams.map(b => board(b, false))));
+  };
+  filter.addEventListener("change", () => { view.recordSeries = filter.value ? Number(filter.value) : null; load().catch(e => toast(e.message)); });
+  show(el("h1", {}, "Record book"), el("div", { class: "actions", style: "margin-bottom:16px" }, filter), body);
+  await load();
+}
+
+// ------------------------------------------------------------------ quit
+
+// Save as: a copy under a new name, which becomes the career being played
+const saveAsButton = document.getElementById("save-as");
+saveAsButton.addEventListener("click", () => {
+  const name = prompt("Save a copy of this career as:", state.saveName + " copy");
+  if (name === null || !name.trim()) return;
+  act(saveAsButton, async () => { await refresh(await api("/save-as", { name: name.trim() })); toast("Saved as " + name.trim() + "; you're now playing that copy"); });
+});
+
+// Main menu: the career is saved and closed, then the save list shows
+const menuButton = document.getElementById("menu");
+menuButton.addEventListener("click", () => act(menuButton, async () => {
+  const next = await api("/close", {});
+  history.replaceState(null, "", location.pathname);
+  view.pyramid = view.series = view.round = view.newsYear = view.recordSeries = null;
+  refresh(next);
+}));
+
+const quitButton = document.getElementById("quit");
+quitButton.addEventListener("click", async () => {
+  if (!confirm("Quit the game? Your career is saved automatically.")) return;
+  await act(quitButton, async () => {
+    await api("/quit", {});
+    app.replaceChildren(el("h1", {}, "The game has closed"), el("p", { class: "sub" }, "You can close this tab. Run the game again to keep playing."));
+    document.getElementById("career").textContent = "";
+    quitButton.hidden = true;
+  });
+});
+
+// Theme: Auto follows the system; Dark and Light override it (remembered in this browser)
+const themeButton = document.getElementById("theme");
+const themes = ["auto", "dark", "light"];
+function applyTheme(theme) {
+  if (theme === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", theme);
+  themeButton.textContent = { auto: "Theme: auto", dark: "Theme: dark", light: "Theme: light" }[theme];
+  themeButton.dataset.theme = theme;
+}
+let savedTheme = "auto";
+try { savedTheme = localStorage.getItem("theme") || "auto"; } catch (e) { /* storage unavailable */ }
+applyTheme(themes.includes(savedTheme) ? savedTheme : "auto");
+themeButton.addEventListener("click", () => {
+  const next = themes[(themes.indexOf(themeButton.dataset.theme) + 1) % themes.length];
+  applyTheme(next);
+  try { localStorage.setItem("theme", next); } catch (e) { /* storage unavailable */ }
+});
+
+window.addEventListener("hashchange", () => { if (state) render(); });
+
+refresh().catch(e => {
+  app.replaceChildren(el("h1", {}, "Can't reach the game"), el("p", { class: "sub" }, token ? e.message : "Open the game from the address printed in your terminal."));
+});

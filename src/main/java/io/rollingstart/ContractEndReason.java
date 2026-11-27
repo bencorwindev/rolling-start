@@ -1,0 +1,22 @@
+package io.rollingstart;
+
+// Why a SeatContract ended before its end season. Natural expiry is not a
+// reason: it follows from the end season and is never recorded.
+public enum ContractEndReason {
+    RELEASE_CLAUSE("Release clause"),
+    BARRED_CHAMPION("Barred champion"),
+    DROPPED("Dropped"),
+    PROMOTED("Promoted"),
+    RETIRED("Retired"),
+    TEAM_FOLDED("Team folded");
+
+    private final String displayName;
+
+    ContractEndReason(String displayName){
+        this.displayName = displayName;
+    }
+
+    public String getDisplayName(){
+        return displayName;
+    }
+}
