@@ -306,6 +306,41 @@ public class World {
         return createTeam(name, seriesId, organizationId, nationality, rating, trackAdjustments);
     }
 
+    // Setup only, before any driver exists: removes a team added by mistake. If it was its
+    // organization's only team, the organization goes too. Nothing refers to teams or
+    // organizations yet, so the ones after are renumbered to keep IDs consecutive.
+    public void removeStartingTeam(long teamId){
+        requireSetup("Removing a team");
+        if(!drivers.isEmpty())
+            throw new IllegalStateException("The drivers are generated, so the teams are fixed until the first offseason");
+        Team removed = team(teamId);
+        long orgId = removed.getOrganizationId();
+        List<Team> kept = new ArrayList<>(teams.values());
+        kept.remove(removed);
+        boolean orgEmpty = kept.stream().noneMatch(t -> t.getOrganizationId() == orgId);
+        List<Organization> orgs = new ArrayList<>(organizations.values());
+        if(orgEmpty)
+            orgs.removeIf(o -> o.getId() == orgId);
+        Map<Long, Long> orgIds = new HashMap<>();
+        organizations.clear();
+        for(Organization o : orgs){
+            long newId = organizations.size();
+            orgIds.put(o.getId(), newId);
+            Organization copy = newId == o.getId() ? o
+                : new Organization(newId, o.getName(), o.getStatus(), o.getFoundedSeason(), o.getInactiveSeason(), o.getManagementStyle(), o.getBalance());
+            copy.restoreLastStyleChangeSeason(o.getLastStyleChangeSeason());
+            organizations.put(newId, copy);
+        }
+        teams.clear();
+        for(Team t : kept){
+            long newId = teams.size();
+            long newOrg = orgIds.get(t.getOrganizationId());
+            Team copy = newId == t.getId() && newOrg == t.getOrganizationId() ? t
+                : new Team(t.getName(), newId, t.getSeriesId(), newOrg, t.getStatus(), t.getNationality(), t.getFirstSeason(), t.getFoldedSeason(), t.getRating(), t.getTrackAdjustments());
+            teams.put(newId, copy);
+        }
+    }
+
     // Offseason event: a series below its minimum must gain a team
     public Team addRequiredTeam(String name, long seriesId, long organizationId, Nationality nationality, double rating, TrackAdjustments trackAdjustments){
         requireStep(4, "Adding a required team");

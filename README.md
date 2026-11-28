@@ -60,8 +60,10 @@ Download `rolling-start-<version>.jar` from this repository's **Releases** page.
 Open a terminal in the folder where you saved the jar and run:
 
 ```
-java -jar rolling-start-1.0.0.jar
+java -jar rolling-start-1.0.1.jar
 ```
+
+(Use the version number of the file you downloaded.)
 
 Your browser opens on the game. If it doesn't, copy the address printed in the
 terminal into your browser.
@@ -78,7 +80,7 @@ You need a JDK (21 or newer) and [Maven](https://maven.apache.org).
 
 ```
 mvn package
-java -jar target/rolling-start-1.0.0.jar
+java -jar target/rolling-start-*.jar
 ```
 
 `mvn package` runs the full test suite first; `mvn package -DskipTests` skips it.

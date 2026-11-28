@@ -147,6 +147,32 @@ public class TeamGeneratorTest {
             assertThrows(IllegalStateException.class, () -> generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Gamma", Nationality.FRA, "Gamma Group")));
             assertEquals(organizations, world.organizations().size());   // a full series leaves no organization behind
         }
+        @Test void removingAStartingTeamRenumbersTheRest(){
+            World world = new World(Rules.defaults(), YEAR);
+            Pyramid pyramid = world.addPyramid("World", 1.0, RaceLength.laps(10));
+            ScoringSystem simple = world.addScoringSystem("Simple", List.of(10, 6, 4), 0, 0, 0);
+            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId());
+            TeamGenerator generator = new TeamGenerator(new RandomDiceRoller(new Random(6)));
+            Team alpha = generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Alpha", Nationality.GBR, "Alpha Group"));
+            generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Typo", Nationality.ITA, "Typo Group"));
+            generator.foundStartingTeam(world, formula.getId(), TeamDetails.existing("Alpha B", Nationality.GBR, alpha.getOrganizationId()));
+            generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Gamma", Nationality.FRA, "Gamma Group"));
+            world.removeStartingTeam(1);   // "Typo", its organization's only team
+            assertEquals(List.of("Alpha", "Alpha B", "Gamma"), world.teams().stream().map(Team::getName).toList());
+            assertEquals(List.of(0L, 1L, 2L), world.teams().stream().map(Team::getId).toList());
+            assertEquals(List.of("Alpha Group", "Gamma Group"), world.organizations().stream().map(Organization::getName).toList());
+            assertEquals("Gamma Group", world.organization(world.team(2).getOrganizationId()).getName());
+            world.removeStartingTeam(0);   // Alpha Group keeps Alpha B
+            assertEquals(2, world.organizations().size());
+            assertEquals("Alpha Group", world.organization(world.team(0).getOrganizationId()).getName());
+            // Saves still load (IDs consecutive)
+            assertEquals(2, World.restore(world.toSave()).teams().size());
+        }
+        @Test void teamsAreFixedOnceDriversExist(){
+            TestWorld w = new TestWorld();
+            Exception e = assertThrows(IllegalStateException.class, () -> w.world.removeStartingTeam(w.t(0)));
+            assertEquals("The drivers are generated, so the teams are fixed until the first offseason", e.getMessage());
+        }
         @Test void noStartingTeamsOnceDriversExist(){
             TestWorld w = new TestWorld();   // already has drivers
             Exception e = assertThrows(IllegalStateException.class, () -> new TeamGenerator(new RandomDiceRoller()).foundStartingTeam(w.world, w.formula.getId(),

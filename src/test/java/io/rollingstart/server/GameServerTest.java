@@ -155,6 +155,11 @@ public class GameServerTest {
         post("/universe/track", "{\"name\":\"Lakeside\",\"country\":\"CAN\",\"type\":\"ROAD\",\"lengthMetres\":5000}");
         post("/setup/team", "{\"seriesId\":0,\"name\":\"Alpha\",\"nationality\":\"GBR\",\"organizationName\":\"Alpha Group\"}");
         post("/setup/team", "{\"seriesId\":0,\"name\":\"Beta\",\"nationality\":\"ITA\",\"organizationName\":\"Beta Group\"}");
+        universe = post("/setup/team", "{\"seriesId\":0,\"name\":\"Mistake\",\"nationality\":\"GBR\",\"organizationName\":\"Mistake Group\"}");
+        assertEquals(3, universe.getAsJsonArray("organizations").size());
+        universe = post("/setup/remove-team", "{\"teamId\":2}");
+        assertEquals(2, universe.getAsJsonArray("teams").size());
+        assertEquals(2, universe.getAsJsonArray("organizations").size());
         universe = post("/setup/team", "{\"seriesId\":0,\"name\":\"Alpha B\",\"nationality\":\"GBR\",\"organizationId\":0}");
         assertEquals(2, universe.getAsJsonArray("organizations").size());
         assertTrue(universe.get("canGenerateDrivers").getAsBoolean());

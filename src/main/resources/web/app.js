@@ -534,7 +534,7 @@ async function renderSetup(universe) {
   const rerender = next => { app.replaceChildren(); renderSetup(next); refreshHeaderOnly(); };
   const nations = await nationalities();
   show(el("h1", {}, "Build your universe"),
-    el("p", { class: "sub" }, "Lay out the pyramids and series, add tracks and teams, then generate the drivers. Nothing can be deleted, so take a moment over each addition."));
+    el("p", { class: "sub" }, "Lay out the pyramids and series, add tracks and teams, then generate the drivers. Teams can be removed until the drivers are generated; other additions are permanent, so take a moment over each one."));
   if (universe.drivers === 0) show(...await structurePanels(universe, rerender));
 
   // Teams
@@ -556,8 +556,16 @@ async function renderSetup(universe) {
       toast("Team added");
     }));
     const teamsBySeries = ordered.map(s => el("div", {}, el("p", { class: "crumb", style: "margin-top:10px" }, s.crumb + " · " + s.teams + " of " + s.minTeams + "–" + s.maxTeams + " teams"),
-      el("div", { class: "cal" }, universe.teams.filter(t => t.seriesId === s.id).map(t => el("div", { class: "cal-row" },
-        el("span", {}, flag(t.nationality), t.name, el("span", { class: "name" }, universe.organizations.find(o => o.id === t.organizationId)?.name || "")))))));
+      el("div", { class: "cal" }, universe.teams.filter(t => t.seriesId === s.id).map(t => {
+        const owner = universe.organizations.find(o => o.id === t.organizationId);
+        const onlyTeam = universe.teams.filter(x => x.organizationId === t.organizationId).length === 1;
+        const remove = universe.canAddTeams ? el("button", { type: "button", class: "small ghost", "aria-label": "Remove " + t.name }, "✕") : null;
+        if (remove) remove.addEventListener("click", () => {
+          if (!confirm("Remove " + t.name + "?" + (onlyTeam && owner ? " Its organization, " + owner.name + ", has no other team and goes too." : ""))) return;
+          act(remove, async () => { rerender(await api("/setup/remove-team", { teamId: t.id })); toast(t.name + " removed"); });
+        });
+        return el("div", { class: "cal-row" }, el("span", {}, flag(t.nationality), t.name, el("span", { class: "name" }, owner?.name || "")), remove);
+      }))));
     show(el("section", { class: "panel" }, el("h2", {}, "Teams"),
       el("p", { class: "muted" }, "Each series needs at least its minimum. Ratings and car strengths are rolled; a new organization gets a rolled management style and starting money."),
       teamsBySeries,

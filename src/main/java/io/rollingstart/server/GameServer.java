@@ -298,6 +298,11 @@ public final class GameServer {
                 new io.rollingstart.engine.TeamGenerator(game.dice()).foundStartingTeam(game.requireWorld(), (long) number(body, "seriesId"), details);
                 game.autosave();
                 return universe();
+            case "/setup/remove-team":
+                requirePost(post);
+                game.requireWorld().removeStartingTeam((long) number(body, "teamId"));
+                game.autosave();
+                return universe();
             case "/setup/generate-drivers":
                 requirePost(post);
                 new io.rollingstart.engine.StartingField(game.dice(), game.names()).generateAndSign(game.requireWorld());
