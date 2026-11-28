@@ -506,9 +506,17 @@ async function structurePanels(universe, onChange) {
   const rScoring = el("select", {}, options(universe.scoringSystems));
   const seriesPanel = el("section", { class: "panel" }, el("h2", {}, "Series"),
     el("p", { class: "muted" }, "Tier 1 is the top of its pyramid; each lower tier needs the one above it."),
-    el("ul", { class: "list" }, orderedSeries(universe.pyramids, universe.series).map(s => el("li", {},
-      el("span", {}, el("span", { class: "tier" }, s.tier), " " + s.crumb),
-      el("span", { class: "muted" }, s.carsPerTeam + " cars · " + s.minTeams + "–" + s.maxTeams + " teams · " + s.teams + " so far")))),
+    el("ul", { class: "list" }, orderedSeries(universe.pyramids, universe.series).map(s => {
+      // During setup, before drivers, a series can be removed (with its teams)
+      const remove = universe.canAddTeams ? el("button", { type: "button", class: "small ghost", "aria-label": "Remove " + s.name }, "✕") : null;
+      if (remove) remove.addEventListener("click", () => {
+        if (!confirm("Remove " + s.name + "?" + (s.teams ? " Its " + s.teams + (s.teams === 1 ? " team goes" : " teams go") + " too, and any organization left without a team." : ""))) return;
+        act(remove, async () => { onChange(await api("/setup/remove-series", { seriesId: s.id })); toast(s.name + " removed"); });
+      });
+      return el("li", {},
+        el("span", {}, el("span", { class: "tier" }, s.tier), " " + s.crumb),
+        el("span", { class: "actions" }, el("span", { class: "muted" }, s.carsPerTeam + " cars · " + s.minTeams + "–" + s.maxTeams + " teams · " + s.teams + " so far"), remove));
+    })),
     universe.pyramids.length && universe.scoringSystems.length
       ? el("div", { class: "form" }, field("Name", rName), field("Pyramid", rPyramid), field("Tier", rTier), field("Cars per team", rCars),
           field("Minimum teams", rMin), field("Maximum teams", rMax), field("Scoring", rScoring),
@@ -534,7 +542,7 @@ async function renderSetup(universe) {
   const rerender = next => { app.replaceChildren(); renderSetup(next); refreshHeaderOnly(); };
   const nations = await nationalities();
   show(el("h1", {}, "Build your universe"),
-    el("p", { class: "sub" }, "Lay out the pyramids and series, add tracks and teams, then generate the drivers. Teams can be removed until the drivers are generated; other additions are permanent, so take a moment over each one."));
+    el("p", { class: "sub" }, "Lay out the pyramids and series, add tracks and teams, then generate the drivers. Series and teams can be removed until the drivers are generated; other additions are permanent, so take a moment over each one."));
   if (universe.drivers === 0) show(...await structurePanels(universe, rerender));
 
   // Teams

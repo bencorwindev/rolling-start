@@ -5,9 +5,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
@@ -311,32 +313,94 @@ public class World {
     // organizations yet, so the ones after are renumbered to keep IDs consecutive.
     public void removeStartingTeam(long teamId){
         requireSetup("Removing a team");
+        requireNoDrivers();
+        team(teamId);
+        removeAndRenumber(Set.of(teamId), null);
+    }
+
+    // Setup only, before any driver exists: removes a series added by mistake, with its
+    // teams (and any organization left without a team). A series that a lower tier of its
+    // pyramid depends on can't go: remove the lower tier first. Series, teams and
+    // organizations after it are renumbered, and any calendars already set follow.
+    public void removeSeries(long seriesId){
+        requireSetup("Removing a series");
+        requireNoDrivers();
+        Series target = series(seriesId);
+        boolean sameTierRemains = series.values().stream().anyMatch(x -> x.getId() != seriesId && x.getPyramidId() == target.getPyramidId() && x.getTier() == target.getTier());
+        boolean lowerTierExists = series.values().stream().anyMatch(x -> x.getPyramidId() == target.getPyramidId() && x.getTier() == target.getTier() + 1);
+        if(lowerTierExists && !sameTierRemains)
+            throw new IllegalStateException(target.getName() + " has a tier below it in its pyramid; remove that tier's series first");
+        Set<Long> doomed = new HashSet<>();
+        for(Team t : teams.values())
+            if(t.getSeriesId() == seriesId)
+                doomed.add(t.getId());
+        removeAndRenumber(doomed, seriesId);
+    }
+
+    private void requireNoDrivers(){
         if(!drivers.isEmpty())
             throw new IllegalStateException("The drivers are generated, so the teams are fixed until the first offseason");
-        Team removed = team(teamId);
-        long orgId = removed.getOrganizationId();
-        List<Team> kept = new ArrayList<>(teams.values());
-        kept.remove(removed);
-        boolean orgEmpty = kept.stream().noneMatch(t -> t.getOrganizationId() == orgId);
-        List<Organization> orgs = new ArrayList<>(organizations.values());
-        if(orgEmpty)
-            orgs.removeIf(o -> o.getId() == orgId);
+    }
+
+    // Drops the given teams (and series), drops organizations left without teams, and
+    // renumbers what remains so IDs run from 0 without gaps
+    private void removeAndRenumber(Set<Long> removedTeams, Long removedSeries){
+        List<Team> kept = new ArrayList<>();
+        for(Team t : teams.values())
+            if(!removedTeams.contains(t.getId()))
+                kept.add(t);
+        Map<Long, Long> seriesIds = new HashMap<>();
+        if(removedSeries != null){
+            List<Series> keptSeries = new ArrayList<>();
+            for(Series x : series.values())
+                if(x.getId() != removedSeries)
+                    keptSeries.add(x);
+            series.clear();
+            for(Series x : keptSeries){
+                long newId = series.size();
+                seriesIds.put(x.getId(), newId);
+                Series copy = x;
+                if(newId != x.getId()){
+                    copy = new Series(newId, x.getName(), x.getPyramidId(), x.getTier(), x.getCarsPerTeam(), x.getMinTeams(), x.getMaxTeams(), x.getScoringSystemId());
+                    copy.changeAbbreviation(x.getAbbreviation());
+                }
+                series.put(newId, copy);
+            }
+            if(upcomingCalendars != null){
+                Map<Long, List<Long>> calendars = new LinkedHashMap<>();
+                upcomingCalendars.forEach((id, tracks) -> { if(seriesIds.containsKey(id)) calendars.put(seriesIds.get(id), tracks); });
+                upcomingCalendars = calendars.isEmpty() ? null : Collections.unmodifiableMap(calendars);
+            }
+        }
+        else
+            for(Series x : series.values())
+                seriesIds.put(x.getId(), x.getId());
+        Set<Long> owners = new HashSet<>();
+        for(Team t : kept)
+            owners.add(t.getOrganizationId());
+        List<Organization> orgs = new ArrayList<>();
+        for(Organization o : organizations.values())
+            if(owners.contains(o.getId()) || teams.values().stream().noneMatch(t -> t.getOrganizationId() == o.getId()))
+                orgs.add(o);   // keep organizations that own a remaining team, or never owned any
         Map<Long, Long> orgIds = new HashMap<>();
         organizations.clear();
         for(Organization o : orgs){
             long newId = organizations.size();
             orgIds.put(o.getId(), newId);
-            Organization copy = newId == o.getId() ? o
-                : new Organization(newId, o.getName(), o.getStatus(), o.getFoundedSeason(), o.getInactiveSeason(), o.getManagementStyle(), o.getBalance());
-            copy.restoreLastStyleChangeSeason(o.getLastStyleChangeSeason());
+            Organization copy = o;
+            if(newId != o.getId()){
+                copy = new Organization(newId, o.getName(), o.getStatus(), o.getFoundedSeason(), o.getInactiveSeason(), o.getManagementStyle(), o.getBalance());
+                copy.restoreLastStyleChangeSeason(o.getLastStyleChangeSeason());
+            }
             organizations.put(newId, copy);
         }
         teams.clear();
         for(Team t : kept){
             long newId = teams.size();
             long newOrg = orgIds.get(t.getOrganizationId());
-            Team copy = newId == t.getId() && newOrg == t.getOrganizationId() ? t
-                : new Team(t.getName(), newId, t.getSeriesId(), newOrg, t.getStatus(), t.getNationality(), t.getFirstSeason(), t.getFoldedSeason(), t.getRating(), t.getTrackAdjustments());
+            long newSeries = seriesIds.get(t.getSeriesId());
+            Team copy = newId == t.getId() && newOrg == t.getOrganizationId() && newSeries == t.getSeriesId() ? t
+                : new Team(t.getName(), newId, newSeries, newOrg, t.getStatus(), t.getNationality(), t.getFirstSeason(), t.getFoldedSeason(), t.getRating(), t.getTrackAdjustments());
             teams.put(newId, copy);
         }
     }

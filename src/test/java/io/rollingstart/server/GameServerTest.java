@@ -160,6 +160,9 @@ public class GameServerTest {
         universe = post("/setup/remove-team", "{\"teamId\":2}");
         assertEquals(2, universe.getAsJsonArray("teams").size());
         assertEquals(2, universe.getAsJsonArray("organizations").size());
+        post("/universe/series", "{\"name\":\"Oops\",\"pyramidId\":0,\"tier\":2,\"carsPerTeam\":2,\"minTeams\":3,\"maxTeams\":5,\"scoringSystemId\":0}");
+        universe = post("/setup/remove-series", "{\"seriesId\":1}");
+        assertEquals(1, universe.getAsJsonArray("series").size());
         universe = post("/setup/team", "{\"seriesId\":0,\"name\":\"Alpha B\",\"nationality\":\"GBR\",\"organizationId\":0}");
         assertEquals(2, universe.getAsJsonArray("organizations").size());
         assertTrue(universe.get("canGenerateDrivers").getAsBoolean());

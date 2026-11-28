@@ -168,6 +168,37 @@ public class TeamGeneratorTest {
             // Saves still load (IDs consecutive)
             assertEquals(2, World.restore(world.toSave()).teams().size());
         }
+        // Formula (tier 1) over Feeder A and Feeder B (both tier 2) over Junior (tier 3)
+        @Test void removingASeriesTakesItsTeamsAndKeepsTheLadder(){
+            World world = new World(Rules.defaults(), YEAR);
+            Pyramid pyramid = world.addPyramid("World", 1.0, RaceLength.laps(10));
+            ScoringSystem simple = world.addScoringSystem("Simple", List.of(10, 6, 4), 0, 0, 0);
+            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId());
+            Series feederA = world.addSeries("Feeder A", pyramid.getID(), 2, 2, 3, 5, simple.getId());
+            world.addSeries("Feeder B", pyramid.getID(), 2, 2, 3, 5, simple.getId());
+            world.addSeries("Junior", pyramid.getID(), 3, 2, 3, 5, simple.getId());
+            TeamGenerator generator = new TeamGenerator(new RandomDiceRoller(new Random(7)));
+            Team big = generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Big", Nationality.GBR, "Big Group"));
+            generator.foundStartingTeam(world, feederA.getId(), TeamDetails.existing("Big Feeder", Nationality.GBR, big.getOrganizationId()));
+            generator.foundStartingTeam(world, feederA.getId(), TeamDetails.withNewOrganization("Small", Nationality.ITA, "Small Group"));
+            generator.foundStartingTeam(world, 2, TeamDetails.withNewOrganization("Other", Nationality.FRA, "Other Group"));
+
+            Exception e = assertThrows(IllegalStateException.class, () -> world.removeSeries(formula.getId()));
+            assertEquals("Formula has a tier below it in its pyramid; remove that tier's series first", e.getMessage());
+
+            world.removeSeries(feederA.getId());   // Feeder B still holds tier 2, so Junior keeps its ladder
+            assertEquals(List.of("Formula", "Feeder B", "Junior"), world.allSeries().stream().map(Series::getName).toList());
+            assertEquals(List.of(0L, 1L, 2L), world.allSeries().stream().map(Series::getId).toList());
+            assertEquals(List.of("Big", "Other"), world.teams().stream().map(Team::getName).toList());
+            assertEquals(1, world.team(1).getSeriesId());   // Other followed Feeder B to its new ID
+            assertEquals(List.of("Big Group", "Other Group"), world.organizations().stream().map(Organization::getName).toList());
+            assertEquals("FB", world.series(1).getAbbreviation());
+            assertEquals(3, World.restore(world.toSave()).allSeries().size());
+        }
+        @Test void seriesAreFixedOnceDriversExist(){
+            TestWorld w = new TestWorld();
+            assertThrows(IllegalStateException.class, () -> w.world.removeSeries(w.formula.getId()));
+        }
         @Test void teamsAreFixedOnceDriversExist(){
             TestWorld w = new TestWorld();
             Exception e = assertThrows(IllegalStateException.class, () -> w.world.removeStartingTeam(w.t(0)));
