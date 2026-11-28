@@ -405,6 +405,63 @@ public class World {
         }
     }
 
+    // ---------------------------------------------------------------- reserve rules
+
+    // A team may have as its reserve a driver racing for another team unless that team is in
+    // the same series under a different organization, or in a more prestigious series at the
+    // same tier (an F1 team may take an IndyCar driver, not the other way round)
+    public boolean reserveAllowed(long reserveTeamId, long raceTeamId){
+        Team reserveTeam = team(reserveTeamId);
+        Team raceTeam = team(raceTeamId);
+        if(reserveTeamId == raceTeamId)
+            return true;
+        Series reserveSeries = series(reserveTeam.getSeriesId());
+        Series raceSeries = series(raceTeam.getSeriesId());
+        if(reserveSeries.getId() == raceSeries.getId())
+            return reserveTeam.getOrganizationId() == raceTeam.getOrganizationId();
+        if(reserveSeries.getTier() == raceSeries.getTier())
+            return pyramid(raceSeries.getPyramidId()).getPrestige() <= pyramid(reserveSeries.getPyramidId()).getPrestige();
+        return true;
+    }
+
+    // True if a race seat at this team fits every reserve deal the driver has at that point
+    public boolean reserveDealsAllow(long driverId, long raceTeamId, int season, int round){
+        return reserveContractOf(driverId, season, round).map(c -> reserveAllowed(c.getTeamId(), raceTeamId)).orElse(true);
+    }
+
+    private String reserveRuleMessage(long driverId, long reserveTeamId, long raceTeamId){
+        Team reserveTeam = team(reserveTeamId);
+        Team raceTeam = team(raceTeamId);
+        return reserveTeam.getSeriesId() == raceTeam.getSeriesId()
+            ? "Driver " + driverId + " can't be " + reserveTeam.getName() + "'s reserve while racing for " + raceTeam.getName() + ": same series, different organization"
+            : "Driver " + driverId + " can't be " + reserveTeam.getName() + "'s reserve while racing in the more prestigious " + series(raceTeam.getSeriesId()).getName();
+    }
+
+    // Can this driver stand in for the team this round? Not retired, barred, medically absent
+    // or already racing for it. A driver whose own team races this round can only be called
+    // up by a team in the same organization. As a reserve, the reserve deal must also meet the
+    // reserve rules (deals from before the rules existed are never used).
+    public boolean canStandIn(long driverId, long teamId, int season, int round, boolean asReserve){
+        Team team = team(teamId);
+        Driver driver = driver(driverId);
+        if(driver.getStatus() == DriverStatus.RETIRED || isBarred(driverId, team.getSeriesId()))
+            return false;
+        if(raceDriversOf(teamId, season, round).contains(driverId))
+            return false;
+        if(absenceCovering(driverId, season, round).filter(a -> a.getReason().isMedical()).isPresent())
+            return false;
+        Optional<SeatContract> raceSeat = raceContractOf(driverId, season, round);
+        if(raceSeat.isPresent()){
+            Team own = team(raceSeat.get().getTeamId());
+            boolean ownRaces = season(season).trackFor(own.getSeriesId(), round).isPresent();
+            if(ownRaces && own.getOrganizationId() != team.getOrganizationId())
+                return false;
+            if(asReserve && !reserveAllowed(teamId, own.getId()))
+                return false;
+        }
+        return true;
+    }
+
     // Offseason event: a series below its minimum must gain a team
     public Team addRequiredTeam(String name, long seriesId, long organizationId, Nationality nationality, double rating, TrackAdjustments trackAdjustments){
         requireStep(4, "Adding a required team");
@@ -832,6 +889,15 @@ public class World {
         for(SeatContract other : contractsOfDriver(driverId))
             if(other.getType() == type && overlaps(start, end, startOf(other), endOf(other)))
                 throw new IllegalArgumentException("Driver " + driverId + " already has a " + type.getDisplayName().toLowerCase() + " contract for that time");
+        // Reserve rules: a reserve deal and a race seat at the same time must be compatible
+        for(SeatContract other : contractsOfDriver(driverId)){
+            if(other.getType() == type || !overlaps(start, end, startOf(other), endOf(other)))
+                continue;
+            long reserveTeam = type == ContractType.RESERVE ? teamId : other.getTeamId();
+            long raceTeam = type == ContractType.RACE ? teamId : other.getTeamId();
+            if(!reserveAllowed(reserveTeam, raceTeam))
+                throw new IllegalArgumentException(reserveRuleMessage(driverId, reserveTeam, raceTeam));
+        }
         List<SeatContract> teamSameType = contractsOfTeam(teamId).stream().filter(c -> c.getType() == type).toList();
         if(type == ContractType.RACE){
             if(isBarred(driverId, teamSeries.getId()))
@@ -951,6 +1017,8 @@ public class World {
         if(absenceCovering(driverId, year, round).filter(a -> a.getReason().isMedical()).isPresent())
             return false;
         if(contractsOfDriver(driverId).stream().anyMatch(c -> c.getTeamId() == team.getId() && c.getEndReason().filter(r -> r == ContractEndReason.DROPPED).isPresent() && c.getTerminatedSeason() == year))
+            return false;
+        if(!reserveDealsAllow(driverId, team.getId(), year, round))
             return false;
         Optional<SeatContract> seat = raceContractOf(driverId, year, round);
         return seat.isEmpty() || series(team(seat.get().getTeamId()).getSeriesId()).getTier() > series(team.getSeriesId()).getTier();
@@ -1346,10 +1414,10 @@ public class World {
                     throw new IllegalArgumentException("Driver " + driverId + " has been called up away from this team");
                 if(!standingInFor.containsKey(driverId))
                     continue;
-                boolean reserve = isReserveOf(driverId, teamId, year, round);
+                boolean reserve = isReserveOf(driverId, teamId, year, round) && canStandIn(driverId, teamId, year, round, true);
                 boolean academy = academyOf(driverId, year).filter(a -> a.getOrganizationId() == team.getOrganizationId()).isPresent();
                 if(!reserve && !academy)
-                    throw new IllegalArgumentException("Driver " + driverId + " has no race contract with team " + teamId + ", is not its reserve and is not in its organization's academy");
+                    throw new IllegalArgumentException("Driver " + driverId + " has no race contract with team " + teamId + ", is not its usable reserve and is not in its organization's academy");
                 if(isBarred(driverId, team.getSeriesId()))
                     throw new IllegalArgumentException("Driver " + driverId + " is a champion barred from " + series(team.getSeriesId()).getName());
                 Optional<SeatContract> raceSeat = raceContractOf(driverId, year, round);
@@ -1359,6 +1427,8 @@ public class World {
                     boolean calledUp = absence.isPresent() && absence.get().getTeamId().equals(OptionalLong.of(ownTeamId));
                     if(ownTeamRaces && !calledUp)
                         throw new IllegalArgumentException("Driver " + driverId + " races for team " + ownTeamId + " this round; a call-up must be recorded first");
+                    if(ownTeamRaces && team(ownTeamId).getOrganizationId() != team.getOrganizationId())
+                        throw new IllegalArgumentException("Driver " + driverId + " races for team " + ownTeamId + " this round, so only a team in the same organization can call them up");
                 }
             }
             List<Long> contracted = raceDriversOf(teamId, year, round);
@@ -1391,18 +1461,13 @@ public class World {
     // Reserves first, then academy drivers by highest rating, then an empty seat
     private void checkStandInOrder(Lineup lineup, Team team, List<Long> contracted, Map<Long, Long> standingInFor, int year, int round){
         long teamId = team.getId();
-        Predicate<Long> available = driverId -> {
-            Driver driver = driver(driverId);
-            if(driver.getStatus() == DriverStatus.RETIRED || contracted.contains(driverId) || isBarred(driverId, team.getSeriesId()))
-                return false;
-            Optional<Absence> absence = absenceCovering(driverId, year, round);
-            if(absence.isPresent() && absence.get().getReason().isMedical())
-                return false;
+        Predicate<Long> free = driverId -> {
             Long elsewhere = standingInFor.get(driverId);
             return elsewhere == null || elsewhere == teamId;
         };
-        List<Long> reserves = reservesOf(teamId, year, round).stream().filter(available).toList();
-        List<Long> academy = academyMembers(team.getOrganizationId(), year).stream().filter(available).filter(d -> !reserves.contains(d)).toList();
+        List<Long> reserves = reservesOf(teamId, year, round).stream().filter(free).filter(d -> canStandIn(d, teamId, year, round, true)).toList();
+        List<Long> academy = academyMembers(team.getOrganizationId(), year).stream().filter(free)
+            .filter(d -> !reserves.contains(d) && canStandIn(d, teamId, year, round, false)).toList();
         List<Long> unusedReserves = reserves.stream().filter(d -> !lineup.contains(d)).toList();
         List<Long> academyStandIns = lineup.drivers().stream().filter(d -> standingInFor.containsKey(d) && !isReserveOf(d, teamId, year, round)).toList();
         if(!unusedReserves.isEmpty() && (!academyStandIns.isEmpty() || lineup.emptySeatCount() > 0))

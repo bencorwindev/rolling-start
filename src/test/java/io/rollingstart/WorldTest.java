@@ -371,7 +371,7 @@ public class WorldTest {
             assertEquals("Driver 0 already has a reserve contract for that time", e.getMessage());
         }
         @Test void reserveMayRaceForAnotherTeam(){
-            TestWorld w = new TestWorld();
+            TestWorld w = TestWorld.sharedOrganization();
             w.signRace(w.d(2), w.t(1), 1);
             assertDoesNotThrow(() -> w.signReserve(w.d(2), w.t(0)));
         }
@@ -750,7 +750,7 @@ public class WorldTest {
             assertDoesNotThrow(() -> w.setLineups(Map.of(w.t(0), seats(w.d(7), w.d(1)))));
         }
         @Test void reserveRacingElsewhereMustStillBeCalledUp(){
-            TestWorld w = fullGrid(new TestWorld());
+            TestWorld w = fullGrid(TestWorld.sharedOrganization());
             w.signReserve(w.d(2), w.t(0));
             w.start(2);
             w.world.addAbsence(w.d(0), OptionalLong.of(w.t(0)), YEAR, 1, AbsenceReason.ILLNESS);
@@ -762,9 +762,9 @@ public class WorldTest {
         // Driver 2 (team 1) is team 0's reserve and is called up; team 1 then calls up
         // its own organization's academy driver, like Lawson replacing Hadjar and Tsunoda replacing Lawson
         @Test void callUpChain(){
-            TestWorld w = fullGrid(new TestWorld());
+            TestWorld w = fullGrid(TestWorld.sharedOrganization());
             w.signReserve(w.d(2), w.t(0));
-            Driver junior = youngster(w, "Junior", 1.0, w.o(1));
+            Driver junior = youngster(w, "Junior", 1.0, w.o(0));   // team 1's organization
             w.start(2);
             w.world.addAbsence(w.d(0), OptionalLong.of(w.t(0)), YEAR, 1, AbsenceReason.ILLNESS);
             w.world.addAbsence(w.d(2), OptionalLong.of(w.t(1)), YEAR, 1, AbsenceReason.CALL_UP);
@@ -774,7 +774,7 @@ public class WorldTest {
             assertDoesNotThrow(() -> w.runRound(1, 2, 3, 4, 5, 6));
         }
         @Test void callUpsMustBeUsed(){
-            TestWorld w = fullGrid(new TestWorld());
+            TestWorld w = fullGrid(TestWorld.sharedOrganization());
             w.signReserve(w.d(2), w.t(0));
             w.start(2);
             w.world.addAbsence(w.d(2), OptionalLong.of(w.t(1)), YEAR, 1, AbsenceReason.CALL_UP);
@@ -782,7 +782,7 @@ public class WorldTest {
             assertEquals("Driver 2 was called up but is not standing in for anyone in round 1", e.getMessage());
         }
         @Test void calledUpDriverCannotRaceForOwnTeam(){
-            TestWorld w = fullGrid(new TestWorld());
+            TestWorld w = fullGrid(TestWorld.sharedOrganization());
             w.signReserve(w.d(2), w.t(0));
             w.start(2);
             w.world.addAbsence(w.d(2), OptionalLong.of(w.t(1)), YEAR, 1, AbsenceReason.CALL_UP);
@@ -790,7 +790,7 @@ public class WorldTest {
             assertEquals("Driver 2 has been called up away from this team", e.getMessage());
         }
         @Test void nobodyRacesTwice(){
-            TestWorld w = fullGrid(new TestWorld());
+            TestWorld w = fullGrid(TestWorld.sharedOrganization());
             w.signReserve(w.d(2), w.t(0));
             w.start(2);
             w.world.addAbsence(w.d(0), OptionalLong.of(w.t(0)), YEAR, 1, AbsenceReason.ILLNESS);

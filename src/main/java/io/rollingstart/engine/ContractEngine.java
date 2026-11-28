@@ -92,6 +92,8 @@ public final class ContractEngine {
                 continue;
             if(alreadySigned(world, driver.getId(), type, upcoming) || !hasRoom(world, team, type, upcoming))
                 continue;
+            if(!reserveRulesAllow(world, driver.getId(), team, type, upcoming))
+                continue;
             if(!dice.chance(teamWillingness(world, season, driver, team, type, rules)))
                 continue;
             double refusal = driverRefusal(world, season, driver, team, rules);
@@ -218,6 +220,13 @@ public final class ContractEngine {
 
     private static boolean alreadySigned(World world, long driverId, ContractType type, int upcoming){
         return type == ContractType.RACE ? world.raceContractOf(driverId, upcoming, 1).isPresent() : world.reserveContractOf(driverId, upcoming, 1).isPresent();
+    }
+
+    // A re-signing must fit the driver's other deal for next season (see World.reserveAllowed)
+    private static boolean reserveRulesAllow(World world, long driverId, Team team, ContractType type, int upcoming){
+        if(type == ContractType.RACE)
+            return world.reserveDealsAllow(driverId, team.getId(), upcoming, 1);
+        return world.raceContractOf(driverId, upcoming, 1).map(c -> world.reserveAllowed(team.getId(), c.getTeamId())).orElse(true);
     }
 
     private static boolean hasRoom(World world, Team team, ContractType type, int upcoming){

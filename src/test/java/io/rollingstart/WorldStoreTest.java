@@ -41,7 +41,7 @@ public class WorldStoreTest {
     // a call-up chain, a closed season with standings, a fold, a retirement, an early
     // contract ending through retirement, a management change and a rating change.
     private static TestWorld richWorld(){
-        TestWorld w = new TestWorld();
+        TestWorld w = TestWorld.sharedOrganization();   // teams 0 and 1 share an organization, so the call-up chain is allowed
         Team fourth = w.world.addStartingTeam("Team 3", w.formula.getId(), w.o(0), Nationality.ITA, 1.2, new TrackAdjustments(0.2, -0.1));
         w.teams.add(fourth);
         Driver junior = w.world.addDriver("Junior", 2008, Nationality.BRA, Gender.MALE, 1.1, new TrackAdjustments(-0.1, 0.3), true);    // driver 6
@@ -49,7 +49,7 @@ public class WorldStoreTest {
         w.drivers.add(junior);
         w.drivers.add(funded);
         w.toStep(9);
-        w.world.addAcademyContract(junior.getId(), w.o(1));
+        w.world.addAcademyContract(junior.getId(), w.o(0));   // team 1's organization, for the call-up chain
         w.toStep(9);
         w.world.addAcademyContract(funded.getId(), w.o(1));
         w.world.addSeatContract(w.d(0), w.t(0), ContractType.RACE, YEAR + 1, TestWorld.salaries(2, 250_000), true, true, Optional.empty());
@@ -63,7 +63,8 @@ public class WorldStoreTest {
         w.world.addAbsence(w.d(2), OptionalLong.of(w.t(1)), YEAR, 1, AbsenceReason.CALL_UP);
         w.setLineups(Map.of(w.t(0), seats(w.d(2), w.d(1)), w.t(1), seats(junior.getId(), w.d(3))));
         w.runRound(w.d(2), w.d(6), w.d(1), w.d(3), w.d(4), w.d(5), w.d(7));
-        w.runRound(w.d(0), w.d(1), w.d(2), w.d(3), w.d(4), w.d(5), w.d(7));
+        w.setLineups(Map.of(fourth.getId(), seats(funded.getId(), junior.getId())));   // the academy driver fills team 3's empty seat
+        w.runRound(w.d(0), w.d(1), w.d(2), w.d(3), w.d(4), w.d(5), w.d(7), w.d(6));
         w.world.closeSeason(new RandomDiceRoller(new java.util.Random(3)));
 
         w.toStep(2);
@@ -83,6 +84,7 @@ public class WorldStoreTest {
         w.signRace(w.d(4), w.t(2), 1);
         w.signRace(funded.getId(), w.t(2), 1);
         w.toStep(12);
+        new io.rollingstart.engine.ContractEngine(new FixedDiceRoller()).graduate(w.world);   // the junior's tier-1 seat is with his academy's team
         w.numberCars();
         w.world.startSeason();
         w.world.addAbsence(w.d(4), OptionalLong.of(w.t(2)), YEAR + 2, 1, AbsenceReason.INJURY);

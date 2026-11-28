@@ -46,6 +46,20 @@ final class TestWorld {
     }
 
     TestWorld(Rules rules, double... driverRatings){
+        this(rules, false, driverRatings);
+    }
+
+    // As the basic world, but team 1 belongs to organization 0 (as Racing Bulls belongs to
+    // Red Bull), so team 0 and team 1 may share reserves within the series; organization 1
+    // exists but owns no team
+    static TestWorld sharedOrganization(Rules rules){
+        return new TestWorld(rules, true, 1.5, 1.4, 1.3, 1.2, 1.1, 1.0);
+    }
+    static TestWorld sharedOrganization(){
+        return sharedOrganization(Rules.defaults());
+    }
+
+    private TestWorld(Rules rules, boolean teamOneInOrganizationZero, double... driverRatings){
         world = new World(rules, YEAR);
         pyramid = world.addPyramid("World", 1.0, RaceLength.laps(10));
         simple = world.addScoringSystem("Simple", List.of(10, 6, 4, 3, 2, 1), 0, 0, 0);
@@ -56,7 +70,8 @@ final class TestWorld {
         double[] teamRatings = {1.5, 1.4, 1.3};
         for(int i = 0; i < 3; i++){
             orgs.add(world.addOrganization("Org " + i, ManagementStyle.NEUTRAL, 10_000_000));
-            teams.add(world.addStartingTeam("Team " + i, formula.getId(), orgs.get(i).getId(), Nationality.GBR, teamRatings[i], NEUTRAL));
+            long owner = teamOneInOrganizationZero && i == 1 ? orgs.get(0).getId() : orgs.get(i).getId();
+            teams.add(world.addStartingTeam("Team " + i, formula.getId(), owner, Nationality.GBR, teamRatings[i], NEUTRAL));
         }
         for(int i = 0; i < driverRatings.length; i++)
             drivers.add(world.addDriver("Driver " + i, 2000, Nationality.GBR, Gender.MALE, driverRatings[i], NEUTRAL, false));

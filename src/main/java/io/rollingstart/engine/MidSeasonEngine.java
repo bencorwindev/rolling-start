@@ -164,17 +164,10 @@ public final class MidSeasonEngine {
         List<Long> reserves = world.reservesOf(team.getId(), year, round);
         List<Long> pool = reservePass ? reserves
             : world.academyMembers(team.getOrganizationId(), year).stream().filter(d -> !reserves.contains(d)).toList();
-        List<Long> contracted = world.raceDriversOf(team.getId(), year, round);
         List<Long> free = new ArrayList<>();
-        for(long driverId : pool){
-            if(world.driver(driverId).getStatus() == DriverStatus.RETIRED || contracted.contains(driverId) || standingIn.containsKey(driverId))
-                continue;
-            if(world.absenceCovering(driverId, year, round).filter(a -> a.getReason().isMedical()).isPresent())
-                continue;
-            if(world.isBarred(driverId, team.getSeriesId()))
-                continue;
-            free.add(driverId);
-        }
+        for(long driverId : pool)
+            if(!standingIn.containsKey(driverId) && world.canStandIn(driverId, team.getId(), year, round, reservePass))
+                free.add(driverId);
         return free;
     }
 

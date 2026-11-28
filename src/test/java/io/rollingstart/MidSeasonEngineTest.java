@@ -142,12 +142,12 @@ public class MidSeasonEngineTest {
         // Driver 2 races for team 1 and is team 0's reserve; driver 0 is injured. Team 0
         // calls up driver 2, and team 1 calls up its organization's academy driver.
         @Test void callUpChain(){
-            TestWorld w = new TestWorld(NO_INJURIES);
+            TestWorld w = TestWorld.sharedOrganization(NO_INJURIES);
             w.signFullGrid();
             w.signReserve(w.d(2), w.t(0));
             Driver junior = addDriver(w, "Junior", 2008, 1.0);
             w.toStep(9);
-            w.world.addAcademyContract(junior.getId(), w.o(1));
+            w.world.addAcademyContract(junior.getId(), w.o(0));   // team 1's organization
             w.start(1);
             injure(w, w.d(0), OptionalLong.of(w.t(0)));
             prepare(w);
@@ -160,7 +160,7 @@ public class MidSeasonEngineTest {
         // Team 1 calls up its reserve, driver 0, from team 0, after team 0's reserve turn
         // has gone by; team 0 must still use its own reserve before its academy driver
         @Test void aSeatOpenedByACallUpGoesToAReserveFirst(){
-            TestWorld w = new TestWorld(NO_INJURIES);
+            TestWorld w = TestWorld.sharedOrganization(NO_INJURIES);
             w.signFullGrid();
             w.signReserve(w.d(0), w.t(1));
             Driver reserve = addDriver(w, "Reserve", 2000, 0.8);
@@ -176,7 +176,7 @@ public class MidSeasonEngineTest {
         // Team 0 (no reserves) calls up its academy driver from team 1 in the academy pass;
         // team 1, later in that pass, must wait for its own reserve, not take an academy driver
         @Test void aSeatOpenedInTheAcademyPassGoesToAReserve(){
-            TestWorld w = new TestWorld(NO_INJURIES);
+            TestWorld w = TestWorld.sharedOrganization(NO_INJURIES);
             Driver crossover = addDriver(w, "Crossover", 2008, 1.0);
             w.world.addAcademyContract(crossover.getId(), w.o(0));
             Driver teamOneAcademy = addDriver(w, "Academy", 2008, 1.4);
@@ -284,10 +284,10 @@ public class MidSeasonEngineTest {
         @Test void callUpsHappenInPractice(){
             int callUps = 0;
             for(long seed = 0; seed < 20; seed++){
-                TestWorld w = new TestWorld(withInjuries(new InjuryRules(0.15, 0.15, 0.5, 0.2)));
+                TestWorld w = TestWorld.sharedOrganization(withInjuries(new InjuryRules(0.15, 0.15, 0.5, 0.2)));
                 w.signFullGrid();
-                w.signReserve(w.d(2), w.t(0));
-                w.signReserve(w.d(4), w.t(1));
+                w.signReserve(w.d(2), w.t(0));   // teams 0 and 1 share an organization, so they may share drivers
+                w.signReserve(w.d(0), w.t(1));
                 w.start(5);
                 new SeasonRunner(new RandomDiceRoller(new Random(seed))).finishSeason(w.world);
                 callUps += (int) w.world.absences().stream().filter(a -> a.getReason() == AbsenceReason.CALL_UP).count();

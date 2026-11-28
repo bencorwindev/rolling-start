@@ -95,6 +95,8 @@ public final class MarketEngine {
     private boolean mayJoin(World world, Candidate candidate, Team team){
         if(world.isBarred(candidate.driverId(), team.getSeriesId()) || !injuryAllows(world, candidate.driverId(), team))
             return false;
+        if(!world.reserveDealsAllow(candidate.driverId(), team.getId(), world.upcomingYear(), 1))
+            return false;
         if(candidate.current().isEmpty())
             return true;
         SeatContract current = candidate.current().get();
@@ -274,7 +276,8 @@ public final class MarketEngine {
             seats.put(team.getId(), maxReserves - world.reservesOf(team.getId(), year, 1).size());
             List<Long> ownDrivers = world.raceDriversOf(team.getId(), year, 1);
             preferences.put(team.getId(), world.drivers().stream()
-                .filter(d -> d.getStatus() != DriverStatus.RETIRED && !ownDrivers.contains(d.getId()) && world.reserveContractOf(d.getId(), year, 1).isEmpty())
+                .filter(d -> d.getStatus() != DriverStatus.RETIRED && !ownDrivers.contains(d.getId()) && world.reserveContractOf(d.getId(), year, 1).isEmpty()
+                    && world.raceContractOf(d.getId(), year, 1).map(c -> world.reserveAllowed(team.getId(), c.getTeamId())).orElse(true))
                 .sorted(Comparator.comparingDouble((Driver d) -> -reserveValue(world, team, d, rules)).thenComparingLong(Driver::getId))
                 .map(Driver::getId).toList());
         }
