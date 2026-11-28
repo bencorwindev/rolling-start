@@ -6,7 +6,7 @@
 
   <groupId>io.rollingstart</groupId>
   <artifactId>rolling-start</artifactId>
-  <version>1.0.3</version>
+  <version>1.1.0</version>
 
   <name>Rolling Start</name>
   <description>A racing universe sim: build pyramids of series, watch careers and teams rise and fall, season after season.</description>

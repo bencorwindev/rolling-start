@@ -46,7 +46,7 @@ public final class HallOfFame {
             if(season.isClosed())
                 for(long seriesId : season.getCalendars().keySet())
                     season.finalStandings(seriesId).ifPresent(table ->
-                        points.merge(table.driverChampion(), rules.championship() * weight(world, seriesId), Double::sum));
+                        table.driverChampions().forEach(champion -> points.merge(champion, rules.championship() * weight(world, seriesId), Double::sum)));
         points.replaceAll((driver, total) -> Math.round(total * 100.0) / 100.0);
         return points;
     }

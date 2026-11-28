@@ -14,6 +14,11 @@ import java.util.Set;
 // (generated as they would be today) and car numbers (none; a season in progress
 // numbers its cars when loaded). The new-team plan simply starts unplanned.
 // Format 2 saves stored a subsidized contract's salary without the subsidy.
+// Format 3 saves kept one race length per pyramid; each series now has its own,
+// starting from its pyramid's, so races run exactly as before. Nothing had been
+// renamed, so there are no earlier names.
+// Format 4 saves had no per-race lengths, and their race rules no DNF distance
+// scaling values (filled in from the defaults, so every save gets the scaling).
 final class SaveUpgrades {
     private SaveUpgrades(){}
 
@@ -23,6 +28,12 @@ final class SaveUpgrades {
             fromOne(root, gson);
         if(version < 3)
             fromTwo(root);
+        if(version < 4)
+            fromThree(root);
+        if(version < 5)
+            fromFour(root, gson);
+        if(version < 6)
+            fromFive(root, gson);
         root.addProperty("format", WorldSave.FORMAT);
     }
 
@@ -75,6 +86,62 @@ final class SaveUpgrades {
                 paid.add(salaries.get(i).getAsLong() + amounts.getAsJsonArray().get(i).getAsLong());
             contract.add("salaries", paid);
         }
+    }
+
+    private static void fromThree(JsonObject root){
+        java.util.Map<Long, JsonObject> pyramids = new java.util.HashMap<>();
+        for(JsonElement p : array(root, "pyramids")){
+            JsonObject pyramid = p.getAsJsonObject();
+            pyramids.put(pyramid.get("id").getAsLong(), pyramid);
+        }
+        for(JsonElement s : array(root, "series")){
+            JsonObject series = s.getAsJsonObject();
+            JsonObject pyramid = pyramids.get(series.get("pyramidId").getAsLong());
+            if(pyramid != null && pyramid.has("raceLengthKind")){
+                series.add("raceLengthKind", pyramid.get("raceLengthKind").deepCopy());
+                series.add("raceLengthValue", pyramid.get("raceLengthValue").deepCopy());
+            }
+        }
+        for(JsonObject pyramid : pyramids.values()){
+            pyramid.remove("raceLengthKind");
+            pyramid.remove("raceLengthValue");
+        }
+        for(String key : new String[]{"pyramids", "series", "teams", "organizations"})
+            for(JsonElement e : array(root, key))
+                if(!e.getAsJsonObject().has("earlierNames"))
+                    e.getAsJsonObject().add("earlierNames", new JsonArray());
+    }
+
+    // Format 4 saves predate per-race lengths (none; null reads as none) and the DNF
+    // distance scaling, whose rule values come from today's defaults
+    private static void fromFour(JsonObject root, Gson gson){
+        JsonElement rules = root.get("rules");
+        if(rules != null && rules.isJsonObject())
+            fillMissing(rules.getAsJsonObject(), gson.toJsonTree(Rules.defaults()).getAsJsonObject());
+    }
+
+    // 1.1 changes the market and academy numbers for every save (Ben): bigger academy
+    // bonuses, organization loyalty, more academy places. A value someone changed from
+    // the old default is left alone.
+    private static void fromFive(JsonObject root, Gson gson){
+        JsonObject rules = root.getAsJsonObject("rules");
+        if(rules == null)
+            return;
+        fillMissing(rules, gson.toJsonTree(Rules.defaults()).getAsJsonObject());
+        JsonObject market = rules.getAsJsonObject("market");
+        replaceIf(market, "academyBonus", 0.15, 0.25);
+        replaceIf(market, "academyLoyalty", 0.3, 0.4);
+        JsonObject academy = rules.getAsJsonObject("academy");
+        JsonArray oldOffers = new JsonArray();
+        for(int n : new int[]{3, 3, 2, 2, 1, 1, 0, 0})
+            oldOffers.add(n);
+        if(academy != null && oldOffers.equals(academy.get("offersByStyle")))
+            academy.add("offersByStyle", gson.toJsonTree(Rules.defaults().academy().offersByStyle()));
+    }
+
+    private static void replaceIf(JsonObject group, String key, double old, double now){
+        if(group != null && group.has(key) && Math.abs(group.get(key).getAsDouble() - old) < 1e-9)
+            group.addProperty(key, now);
     }
 
     // Adds every value the defaults have and the save doesn't, at any depth

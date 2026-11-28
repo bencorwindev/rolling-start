@@ -67,6 +67,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 input, select { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; min-width: 0; }
 label { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: end; }
+.panel h3 { font-family: var(--display); font-size: 1.05rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 8px; }
+fieldset.checks { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+fieldset.checks legend { font-size: .85rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 0 4px; }
+label.check { display: flex; align-items: center; gap: 6px; text-transform: none; letter-spacing: 0; font-size: .95rem; color: var(--text); }
 
 /* Navigation: pyramids above series, and view tabs */
 .nav { display: grid; gap: 8px; margin-bottom: 14px; }
@@ -99,6 +103,7 @@ td.pts { font: 700 1.05rem var(--display); }
 .gain.down { color: var(--accent); }
 .tag { display: inline-block; font: 600 .75rem/1.6 var(--display); letter-spacing: .08em; text-transform: uppercase; padding: 0 6px; border-radius: 3px; border: 1px solid currentColor; margin-left: 6px; }
 .tag.purple { color: var(--purple); }
+tr.cut td { border-top: 2px dashed var(--accent); }
 .tag.road { color: var(--road); }
 .tag.street { color: var(--street); }
 .tag.oval { color: var(--oval); }
@@ -130,6 +135,8 @@ td.pts { font: 700 1.05rem var(--display); }
 .cal { display: grid; gap: 4px; }
 .cal-row { display: flex; gap: 8px; align-items: center; background: var(--panel-2); border-radius: 4px; padding: 4px 4px 4px 10px; }
 .cal-row span { flex: 1; }
+.cal-row .race-length { flex: 0 0 auto; display: flex; gap: 4px; }
+.cal-row select.small, .cal-row input.small { padding: 4px 6px; font-size: .85rem; }
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--accent); color: var(--accent-text); padding: 10px 16px; border-radius: 4px; max-width: min(90vw, 600px); }
 @media (max-width: 600px) {
   .topbar { padding: 10px 16px; }

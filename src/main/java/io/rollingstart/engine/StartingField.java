@@ -50,7 +50,7 @@ public final class StartingField {
         int reservePlaces = 0;
         for(Team team : world.teams())
             if(team.getStatus() == TeamStatus.ACTIVE){
-                seats += world.series(team.getSeriesId()).getCarsPerTeam();
+                seats += world.series(team.getSeriesId()).seatsPerTeam();
                 if(world.series(team.getSeriesId()).isTopTier())
                     reservePlaces += world.getRules().career().maxReservesPerTeam();
             }

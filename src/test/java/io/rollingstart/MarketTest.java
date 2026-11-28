@@ -214,6 +214,24 @@ public class MarketTest {
             MarketEngine market = new MarketEngine(new RandomDiceRoller(new Random(9)));
             assertTrue(market.seatValue(w.world, w.d(6), w.teams.get(2), TestWorld.MIN_SALARY) > market.seatValue(w.world, w.d(6), w.teams.get(3), TestWorld.MIN_SALARY));
         }
+        // 1.1: driver 6 raced for Junior 0 (organization 0) last season. Team 0, also
+        // organization 0, values them 0.08 higher than team 2 does; an academy member gets
+        // the bigger academy bonus instead, not both.
+        @Test void organizationLoyaltyIsSmallerThanTheAcademyBonus(){
+            TestWorld w = new TestWorld();
+            w.addJunior();
+            w.signFullGrid();
+            w.signJuniorGrid();
+            closed(w);
+            w.toStep(10);
+            MarketEngine market = new MarketEngine(new FixedDiceRoller().fractions(0.5, 0.5, 0.5, 0.5));   // no random factor
+            double own = market.teamValue(w.world, w.teams.get(0), w.d(6));
+            double other = market.teamValue(w.world, w.teams.get(2), w.d(6));
+            assertEquals(0.08, own - other, 1e-9);
+            assertEquals(0.25, w.world.getRules().market().academyBonus());
+            assertEquals(0.4, w.world.getRules().market().academyLoyalty());
+            assertEquals(java.util.List.of(4, 4, 3, 3, 2, 2, 1, 0), w.world.getRules().academy().offersByStyle());
+        }
         @Test void teamsValueRatingAndPotential(){
             TestWorld w = new TestWorld();
             w.signFullGrid();

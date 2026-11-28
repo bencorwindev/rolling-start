@@ -71,9 +71,9 @@ public class CosmeticsTest {
             TestWorld w = new TestWorld();
             assertEquals("WOR", w.pyramid.getAbbreviation());
             assertEquals("FOR", w.formula.getAbbreviation());
-            Pyramid sprint = w.world.addPyramid("Sprint Racing League", 0.5, RaceLength.laps(10));
+            Pyramid sprint = w.world.addPyramid("Sprint Racing League", 0.5);
             assertEquals("SRL", sprint.getAbbreviation());
-            assertEquals("FOR2", w.world.addSeries("Formula", sprint.getID(), 1, 2, 3, 5, w.simple.getId()).getAbbreviation());
+            assertEquals("FOR2", w.world.addSeries("Formula", sprint.getID(), 1, 2, 3, 5, w.simple.getId(), RaceLength.laps(10)).getAbbreviation());
         }
         @Test void uniqueAndEditable(){
             TestWorld w = new TestWorld();
@@ -124,6 +124,39 @@ public class CosmeticsTest {
             assertEquals(List.of(1, own), w.world.allowedCarNumbers(w.d(0)));   // driver 0 is the defending champion
             assertEquals(List.of(teammate), w.world.allowedCarNumbers(w.d(1)));
             assertThrows(IllegalArgumentException.class, () -> w.world.assignCarNumber(w.d(1), 1));
+        }
+        // 1.1: number 1 is for the series the champion won. Driver 0 wins Formula, then moves
+        // to the top series of another pyramid, where they race under their own number.
+        @Test void aChampionWhoChangesSeriesKeepsTheirOwnNumber(){
+            TestWorld w = new TestWorld(numberOneChance(1.0));
+            Pyramid stock = w.world.addPyramid("Stock", 0.5);
+            Series cup = w.world.addSeries("Cup", stock.getID(), 1, 1, 3, 4, w.simple.getId(), TestWorld.TEST_LENGTH);
+            List<Long> cupTeams = new java.util.ArrayList<>();
+            for(int i = 0; i < 3; i++){
+                Organization owner = w.world.addOrganization("Stock Org " + i, ManagementStyle.NEUTRAL, 10_000_000);
+                cupTeams.add(w.world.addStartingTeam("Cup " + i, cup.getId(), owner.getId(), Nationality.USA, 1.3, TestWorld.NEUTRAL).getId());
+            }
+            List<Driver> cupDrivers = List.of(add(w, "Cup A"), add(w, "Cup B"), add(w, "Cup C"));
+            Driver spare = add(w, "Spare");
+            w.signFullGrid();
+            for(int i = 0; i < 3; i++)
+                w.signRace(cupDrivers.get(i).getId(), cupTeams.get(i), 1);
+            w.start(1);
+            w.runRound(Map.of(w.formula.getId(), new long[]{w.d(0), w.d(1), w.d(2), w.d(3), w.d(4), w.d(5)},
+                cup.getId(), new long[]{cupDrivers.get(0).getId(), cupDrivers.get(1).getId(), cupDrivers.get(2).getId()}));
+            w.world.closeSeason(new FixedDiceRoller());
+            int own = w.world.personalNumber(w.d(0)).getAsInt();
+            w.signRace(w.d(0), cupTeams.get(0), 1);   // the Formula champion moves to the Cup
+            w.signRace(cupDrivers.get(1).getId(), cupTeams.get(1), 1);
+            w.signRace(cupDrivers.get(2).getId(), cupTeams.get(2), 1);
+            w.signRace(spare.getId(), w.t(0), 1);
+            for(int i = 1; i < 6; i++)
+                w.signRace(w.d(i), w.t(i / 2), 1);
+            w.toStep(12);
+            assertTrue(w.world.isDefendingChampion(w.d(0)));
+            assertFalse(w.world.isDefendingChampion(w.d(0), cup.getId()));
+            assertEquals(List.of(own), w.world.allowedCarNumbers(w.d(0)));
+            assertTrue(w.world.allowedCarNumbers(cupDrivers.get(1).getId()).stream().noneMatch(n -> n == 1));
         }
         // Junior driver 6 raced as number 7 and moves up to the formula, where driver 0 keeps 7
         @Test void aTakenNumberMeansANewOne(){

@@ -23,9 +23,23 @@ public class Season {
     private final Map<Long, List<Long>> calendars;
     private final Map<Long, Double> driverRatings;
     private final Map<Long, TeamRatingSnapshot> teamRatings;
+    private final Map<Long, Map<Integer, RaceLength>> raceLengths;   // per series: rounds with their own length
+    private final Map<Long, PlayoffFormat> playoffs;                  // per series with playoffs: the format as the season started
     private Map<Long, SeriesStandings> finalStandings;
 
     Season(long id, int year, Map<Long, List<Long>> calendars, Map<Long, Double> driverRatings, Map<Long, TeamRatingSnapshot> teamRatings){
+        this(id, year, calendars, driverRatings, teamRatings, Map.of());
+    }
+
+    // raceLengths: for any series, the rounds that don't use the series' own length
+    Season(long id, int year, Map<Long, List<Long>> calendars, Map<Long, Double> driverRatings, Map<Long, TeamRatingSnapshot> teamRatings,
+           Map<Long, Map<Integer, RaceLength>> raceLengths){
+        this(id, year, calendars, driverRatings, teamRatings, raceLengths, Map.of());
+    }
+
+    // playoffs: each series with playoffs and its format; its calendar must leave a regular season
+    Season(long id, int year, Map<Long, List<Long>> calendars, Map<Long, Double> driverRatings, Map<Long, TeamRatingSnapshot> teamRatings,
+           Map<Long, Map<Integer, RaceLength>> raceLengths, Map<Long, PlayoffFormat> playoffs){
         this.id = id;
         this.year = year;
         if(calendars == null || calendars.isEmpty())
@@ -57,6 +71,63 @@ public class Season {
                 throw new IllegalArgumentException("Rating snapshots cannot contain null values");
         this.driverRatings = Collections.unmodifiableMap(new LinkedHashMap<>(driverRatings));
         this.teamRatings = Collections.unmodifiableMap(new LinkedHashMap<>(teamRatings));
+
+        if(raceLengths == null)
+            throw new IllegalArgumentException("Race lengths must not be null");
+        Map<Long, Map<Integer, RaceLength>> lengthCopy = new LinkedHashMap<>();
+        for(Map.Entry<Long, Map<Integer, RaceLength>> series : raceLengths.entrySet()){
+            if(series.getKey() == null || series.getValue() == null)
+                throw new IllegalArgumentException("Race lengths cannot contain null values");
+            List<Long> calendar = calendarCopy.get(series.getKey());
+            if(calendar == null)
+                throw new IllegalArgumentException("Series " + series.getKey() + " has race lengths but no calendar");
+            Map<Integer, RaceLength> rounds = new java.util.TreeMap<>();
+            for(Map.Entry<Integer, RaceLength> round : series.getValue().entrySet()){
+                if(round.getKey() == null || round.getValue() == null)
+                    throw new IllegalArgumentException("Race lengths cannot contain null values");
+                if(round.getKey() < 1 || round.getKey() > calendar.size())
+                    throw new IllegalArgumentException("Series " + series.getKey() + " has no round " + round.getKey());
+                rounds.put(round.getKey(), round.getValue());
+            }
+            if(!rounds.isEmpty())
+                lengthCopy.put(series.getKey(), Collections.unmodifiableMap(rounds));
+        }
+        this.raceLengths = Collections.unmodifiableMap(lengthCopy);
+
+        if(playoffs == null)
+            throw new IllegalArgumentException("Playoffs must not be null");
+        Map<Long, PlayoffFormat> playoffCopy = new LinkedHashMap<>();
+        for(Map.Entry<Long, PlayoffFormat> p : playoffs.entrySet()){
+            if(p.getKey() == null || p.getValue() == null)
+                throw new IllegalArgumentException("Playoffs cannot contain null values");
+            List<Long> calendar = calendarCopy.get(p.getKey());
+            if(calendar == null)
+                throw new IllegalArgumentException("Series " + p.getKey() + " has playoffs but no calendar");
+            if(calendar.size() <= p.getValue().totalRaces())
+                throw new IllegalArgumentException("Series " + p.getKey() + "'s playoffs take " + p.getValue().totalRaces()
+                    + " races, so its calendar needs at least " + (p.getValue().totalRaces() + 1) + " to leave a regular season");
+            playoffCopy.put(p.getKey(), p.getValue());
+        }
+        this.playoffs = Collections.unmodifiableMap(playoffCopy);
+    }
+
+    // The series' playoff format for this season, if it has playoffs
+    public Optional<PlayoffFormat> playoffsFor(long seriesId){
+        return Optional.ofNullable(playoffs.get(seriesId));   // empty too for a series not on this calendar
+    }
+
+    public Map<Long, PlayoffFormat> getPlayoffs(){
+        return playoffs;
+    }
+
+    // A round's own race length, if it doesn't use the series' length
+    public Optional<RaceLength> raceLengthFor(long seriesId, int round){
+        calendarFor(seriesId);
+        return Optional.ofNullable(raceLengths.getOrDefault(seriesId, Map.of()).get(round));
+    }
+
+    public Map<Long, Map<Integer, RaceLength>> getRaceLengths(){
+        return raceLengths;
     }
 
     // Records the final standings; every series on the calendar needs exactly one table
@@ -111,10 +182,10 @@ public class Season {
         return Optional.ofNullable(teamRatings.get(teamId));
     }
 
-    // Empty until the season closes
+    // Empty until the season closes, and for a series that wasn't on this season's calendar
+    // (one added later): pages ask every season about every series
     public Optional<SeriesStandings> finalStandings(long seriesId){
-        calendarFor(seriesId);
-        return finalStandings == null ? Optional.empty() : Optional.of(finalStandings.get(seriesId));
+        return finalStandings == null ? Optional.empty() : Optional.ofNullable(finalStandings.get(seriesId));
     }
 
     @Override

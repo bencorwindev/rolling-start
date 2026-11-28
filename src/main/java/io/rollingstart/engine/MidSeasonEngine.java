@@ -21,8 +21,12 @@ import java.util.OptionalLong;
 
 // Everything that happens between races, before the next round:
 //   1. Injuries and illness, rolled for every active driver not already absent
-//      (free agents too: their injuries matter for signing). Each becomes an
-//      absence from the driver's race team, or their reserve team, or none.
+//      whose series races this round (their race team's, else their reserve
+//      team's); free agents roll every round, as their injuries matter for
+//      signing. Each becomes an absence from that team, or none. Its length is
+//      counted in that series' races (rounds for a free agent), so a driver out
+//      for two races misses two of their own races; any part running past the
+//      season's end counts rounds of the next season.
 //   2. Lineups. Each team fields its available contracted drivers, then fills
 //      gaps: reserves first (highest rated first), then its organization's
 //      academy drivers (highest rated first), then an empty seat. A stand-in who
@@ -63,6 +67,10 @@ public final class MidSeasonEngine {
         for(Driver driver : List.copyOf(world.drivers())){
             if(driver.getStatus() == DriverStatus.RETIRED || world.absenceCovering(driver.getId(), year, round).isPresent())
                 continue;
+            OptionalLong team = absentFrom(world, driver.getId(), year, round);
+            Optional<Long> seriesId = team.isPresent() ? Optional.of(world.team(team.getAsLong()).getSeriesId()) : Optional.empty();
+            if(seriesId.isPresent() && season.trackFor(seriesId.get(), round).isEmpty())
+                continue;   // their series has the weekend off
             AbsenceReason reason;
             double continueChance;
             if(injuries.injuryChance() > 0 && dice.chance(injuries.injuryChance())){
@@ -75,14 +83,27 @@ public final class MidSeasonEngine {
             }
             else
                 continue;
-            int rounds = 1;
+            int length = 1;
             while(continueChance > 0 && dice.chance(continueChance))
-                rounds++;
-            int remaining = season.roundCount() - round + 1;
-            int endSeason = rounds <= remaining ? year : year + 1;
-            int endRound = rounds <= remaining ? round + rounds - 1 : rounds - remaining;
-            world.addAbsence(driver.getId(), absentFrom(world, driver.getId(), year, round), endSeason, endRound, reason);
+                length++;
+            AbsenceEnd end = absenceEnd(season, round, seriesId, length);
+            world.addAbsence(driver.getId(), team, end.season(), end.round(), reason);
         }
+    }
+
+    // The last season and round of an absence starting this round and lasting `length` of the
+    // series' races (every round for a driver with no series); any part past the season's
+    // end counts rounds of the next season
+    public record AbsenceEnd(int season, int round){}
+    public static AbsenceEnd absenceEnd(Season season, int round, Optional<Long> seriesId, int length){
+        if(length < 1)
+            throw new IllegalArgumentException("An absence lasts at least one race");
+        List<Integer> counting = new ArrayList<>();
+        for(int r = round; r <= season.roundCount(); r++)
+            if(seriesId.isEmpty() || season.trackFor(seriesId.get(), r).isPresent())
+                counting.add(r);
+        return length <= counting.size() ? new AbsenceEnd(season.getYear(), counting.get(length - 1))
+            : new AbsenceEnd(season.getYear() + 1, length - counting.size());
     }
 
     // The team the driver is absent from: their race team, else their reserve team, else none
@@ -111,7 +132,7 @@ public final class MidSeasonEngine {
             List<Long> cars = new ArrayList<>();
             for(long driverId : world.raceDriversOf(team.getId(), year, round))
                 cars.add(world.absenceCovering(driverId, year, round).isEmpty() ? driverId : null);
-            while(cars.size() < world.series(team.getSeriesId()).getCarsPerTeam())
+            while(cars.size() < world.series(team.getSeriesId()).seatsPerTeam())
                 cars.add(null);
             seats.put(team.getId(), cars);
         }

@@ -88,7 +88,7 @@ public class WorldTest {
             TestWorld w = new TestWorld();
             w.signFullGrid();
             w.start(1);
-            Exception e = assertThrows(IllegalStateException.class, () -> w.world.addPyramid("Late", 0.5, RaceLength.laps(5)));
+            Exception e = assertThrows(IllegalStateException.class, () -> w.world.addPyramid("Late", 0.5));
             assertEquals("Adding a pyramid is only possible between seasons", e.getMessage());
             assertThrows(IllegalStateException.class, () -> w.world.addDriver("Late", 2000, Nationality.GBR, Gender.MALE, 1.0, TestWorld.NEUTRAL, false));
             assertThrows(IllegalStateException.class, () -> w.world.changeScoringSystem(w.formula.getId(), w.bonus.getId()));
@@ -118,39 +118,39 @@ public class WorldTest {
     @Nested class Structure {
         @Test void firstPyramidMustBeTopPrestige(){
             World world = new World(Rules.defaults(), YEAR);
-            Exception e = assertThrows(IllegalArgumentException.class, () -> world.addPyramid("Small", 0.5, RaceLength.laps(10)));
+            Exception e = assertThrows(IllegalArgumentException.class, () -> world.addPyramid("Small", 0.5));
             assertEquals("The first pyramid must have prestige 1.0", e.getMessage());
         }
         @Test void onlyOnePyramidAtTopPrestige(){
             TestWorld w = new TestWorld();
-            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.addPyramid("Rival", 1.0, RaceLength.laps(10)));
+            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.addPyramid("Rival", 1.0));
             assertEquals("Only the first pyramid has prestige 1.0", e.getMessage());
-            assertDoesNotThrow(() -> w.world.addPyramid("Rival", 0.8, RaceLength.laps(10)));
+            assertDoesNotThrow(() -> w.world.addPyramid("Rival", 0.8));
         }
         @Test void oneTierOneSeriesPerPyramid(){
             TestWorld w = new TestWorld();
-            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Second", w.pyramid.getID(), 1, 2, 3, 5, 0));
+            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Second", w.pyramid.getID(), 1, 2, 3, 5, 0, RaceLength.laps(10)));
             assertEquals("Pyramid 0 already has a tier-1 series", e.getMessage());
         }
         @Test void noTierGaps(){
             TestWorld w = new TestWorld();
-            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Deep", w.pyramid.getID(), 3, 2, 3, 5, 0));
+            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Deep", w.pyramid.getID(), 3, 2, 3, 5, 0, RaceLength.laps(10)));
             assertEquals("A tier-3 series needs a tier-2 series in the same pyramid", e.getMessage());
         }
         @Test void severalSeriesMayShareALowerTier(){
             TestWorld w = new TestWorld();
-            w.world.addSeries("F4 North", w.pyramid.getID(), 2, 1, 3, 5, 0);
-            assertDoesNotThrow(() -> w.world.addSeries("F4 South", w.pyramid.getID(), 2, 1, 3, 5, 0));
+            w.world.addSeries("F4 North", w.pyramid.getID(), 2, 1, 3, 5, 0, RaceLength.laps(10));
+            assertDoesNotThrow(() -> w.world.addSeries("F4 South", w.pyramid.getID(), 2, 1, 3, 5, 0, RaceLength.laps(10)));
         }
         @Test void minimumTeamsFloorFromRules(){
             TestWorld w = new TestWorld();
-            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Tiny", w.pyramid.getID(), 2, 2, 2, 5, 0));
+            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Tiny", w.pyramid.getID(), 2, 2, 2, 5, 0, RaceLength.laps(10)));
             assertEquals("Minimum teams must be at least 3", e.getMessage());
         }
         @Test void seriesNeedsRealReferences(){
             TestWorld w = new TestWorld();
-            assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Lost", 9, 1, 2, 3, 5, 0));
-            assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Lost", w.pyramid.getID(), 2, 2, 3, 5, 9));
+            assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Lost", 9, 1, 2, 3, 5, 0, RaceLength.laps(10)));
+            assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Lost", w.pyramid.getID(), 2, 2, 3, 5, 9, RaceLength.laps(10)));
             assertThrows(IllegalArgumentException.class, () -> w.world.changeScoringSystem(w.formula.getId(), 9));
         }
         @Test void changeScoringSystemBetweenSeasons(){
@@ -245,9 +245,9 @@ public class WorldTest {
         @Test void additionsComeBeforeThePlan(){
             TestWorld w = afterOneSeason(fullGrid(new TestWorld()), 0, 1, 2, 3, 4, 5);
             w.toStep(4);
-            Series added = w.world.addSeries("Sprint Cup", w.world.addPyramid("Sprint", 0.5, RaceLength.laps(10)).getID(), 1, 1, 3, 4, 0);
+            Series added = w.world.addSeries("Sprint Cup", w.world.addPyramid("Sprint", 0.5).getID(), 1, 1, 3, 4, 0, RaceLength.laps(10));
             assertEquals(3, w.plan().stream().filter(p -> p.seriesId() == added.getId() && p.kind() == PlannedTeam.Kind.REQUIRED).count());
-            Exception e = assertThrows(IllegalStateException.class, () -> w.world.addPyramid("Late", 0.4, RaceLength.laps(10)));
+            Exception e = assertThrows(IllegalStateException.class, () -> w.world.addPyramid("Late", 0.4));
             assertEquals("Adding a pyramid happens before new teams are planned this offseason", e.getMessage());
             assertDoesNotThrow(() -> w.world.addTrack("Late Ring", Nationality.GBR, TrackType.ROAD, 3000));
         }
@@ -285,7 +285,7 @@ public class WorldTest {
         }
         @Test void seriesNeedsEnoughTeams(){
             TestWorld w = new TestWorld();
-            Series junior = w.world.addSeries("Junior", w.pyramid.getID(), 2, 2, 3, 5, 0);
+            Series junior = w.world.addSeries("Junior", w.pyramid.getID(), 2, 2, 3, 5, 0, RaceLength.laps(10));
             Exception e = assertThrows(IllegalStateException.class, () -> w.start(1));
             assertEquals(junior.getName() + " has 0 active teams; it needs 3 to 5", e.getMessage());
         }
@@ -419,6 +419,7 @@ public class WorldTest {
             @Test void extraStingyPaysNoSubsidies(){
                 TestWorld w = new TestWorld();
                 Organization stingy = w.world.addOrganization("Stingy", ManagementStyle.EXTRA_STINGY, 0);
+                w.world.addStartingTeam("Stingy Racing", w.formula.getId(), stingy.getId(), Nationality.GBR, 1.0, TestWorld.NEUTRAL);   // so it runs an academy
                 w.drivers.add(w.world.addDriver("Youngster", 2008, Nationality.GBR, Gender.MALE, 1.0, TestWorld.NEUTRAL, false));
                 w.toStep(9);
                 w.world.addAcademyContract(w.d(6), stingy.getId());
@@ -855,7 +856,7 @@ public class WorldTest {
             RaceResult result = w.world.addRaceResult(w.formula.getId(), w.entries(w.formula.getId(), w.orderRolls(w.formula.getId(), w.d(5), w.d(4), w.d(3), w.d(2), w.d(1), w.d(0))));
             assertEquals(YEAR, result.getSeason());
             assertEquals(1, result.getRound());
-            assertEquals(10, result.getTotalLaps());
+            assertEquals(60, result.getTotalLaps());
             assertEquals(w.d(5), result.winner().get().driverId());
             assertEquals(Optional.of(result), w.world.resultOf(w.formula.getId(), YEAR, 1));
             assertEquals(1, w.world.completedRounds());

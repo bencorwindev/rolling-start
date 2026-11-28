@@ -14,6 +14,17 @@ anywhere.
 
 - **Your universe, your rules.** Build pyramids of series with their own scoring,
   race lengths, tracks (road, street and oval) and teams, or jump in with Quick Start.
+- **Change it as you go.** Between seasons, rename series, teams and organizations
+  (history keeps the old names), switch points systems, and change grid sizes, cars
+  per team and race lengths. Add series, classes and tracks at any offseason.
+- **Every kind of racing.** Races can run to a lap count, a distance or a time
+  (a 24-hour race included), and any single race can have its own length. Longer
+  races see more retirements.
+- **Stages and playoffs.** Split races into stages with points at each one, and
+  decide titles with elimination playoffs: field size, rounds, the final and
+  playoff points are all yours to set.
+- **Endurance.** Run several classes in one race, each with its own title, and
+  share cars between two or three drivers who split the result.
 - **Hidden ratings, real drama.** Every driver and car has ratings you never see.
   Races are decided by dice and skill, so some seasons are runaway titles and others
   go to the final round.
@@ -60,7 +71,7 @@ Download `rolling-start-<version>.jar` from this repository's **Releases** page.
 Open a terminal in the folder where you saved the jar and run:
 
 ```
-java -jar rolling-start-1.0.3.jar
+java -jar rolling-start-1.1.0.jar
 ```
 
 (Use the version number of the file you downloaded.)

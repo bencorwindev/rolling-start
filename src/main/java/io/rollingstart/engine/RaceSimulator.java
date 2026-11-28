@@ -41,6 +41,15 @@ import java.util.OptionalLong;
 // Dice are used in this order: qualifying rolls (car order), qualifying tie
 // draws, race rolls (car order), race tie draws, fastest lap draw, DNF laps,
 // then timing variation.
+//
+// A series with stages splits the race into equal stages. Who was running at each
+// stage's end follows from the DNF laps, so those are drawn straight after the race
+// rolls (the longest-lasting going to the best roll x rating). Each stage is then
+// scored like a race of its own: every car still running rolls again, with a bonus
+// from the qualifying grid for stage 1 and from the previous stage's order after
+// that, scaled up as the laps run out (RaceRules.stageBonusPercent). The run to the
+// finish uses the race roll with the bonus from the last stage's order. Stage points
+// come from the scoring system; the disqualified forfeit theirs.
 public final class RaceSimulator {
     private final DiceRoller dice;
 
@@ -75,7 +84,9 @@ public final class RaceSimulator {
         ScoringSystem scoring = world.scoringSystem(series.getScoringSystemId());
         RaceRules raceRules = world.getRules().race();
         TimingRules timing = world.getRules().timing();
-        int totalLaps = world.pyramid(series.getPyramidId()).getRaceLength().lapsFor(track.getLengthMetres());
+        int totalLaps = world.totalLapsFor(seriesId, year, round);
+        double distanceKm = (double) totalLaps * track.getLengthMetres() / 1000.0;
+        List<Integer> stageEnds = Series.stageEndLaps(series.getStages(), totalLaps);
 
         List<Car> cars = new ArrayList<>();
         for(Team team : world.activeTeamsIn(seriesId)){
@@ -83,11 +94,20 @@ public final class RaceSimulator {
                 .orElseThrow(() -> new IllegalStateException("Team " + team.getId() + " has no lineup for round " + round));
             TeamRatingSnapshot teamRating = season.startingTeamRating(team.getId())
                 .orElseThrow(() -> new IllegalStateException("Team " + team.getId() + " has no starting rating"));
-            for(long driverId : lineup.drivers()){
-                double driverRating = season.startingDriverRating(driverId)
-                    .orElseThrow(() -> new IllegalStateException("Driver " + driverId + " has no starting rating"));
-                cars.add(new Car(driverId, team.getId(), driverRating, world.driver(driverId).getTrackAdjustments().getAdjustment(track.getTrackType()),
-                    teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType())));
+            // Shared cars: car k's crew sits in seats (k-1)·D to k·D-1; a crew with nobody doesn't start
+            int perCar = series.getDriversPerCar();
+            List<java.util.OptionalLong> seats = lineup.getSeats();
+            for(int first = 0; first < seats.size(); first += perCar){
+                List<Member> crew = new ArrayList<>();
+                for(int i = first; i < Math.min(first + perCar, seats.size()); i++)
+                    if(seats.get(i).isPresent()){
+                        long driverId = seats.get(i).getAsLong();
+                        double driverRating = season.startingDriverRating(driverId)
+                            .orElseThrow(() -> new IllegalStateException("Driver " + driverId + " has no starting rating"));
+                        crew.add(new Member(driverId, driverRating, world.driver(driverId).getTrackAdjustments().getAdjustment(track.getTrackType())));
+                    }
+                if(!crew.isEmpty())
+                    cars.add(new Car(crew, perCar == 1 ? 0 : first / perCar + 1, team.getId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType())));
             }
         }
         if(cars.isEmpty())
@@ -103,9 +123,11 @@ public final class RaceSimulator {
                 continue;
             }
             car.raceRoll = dice.roll(raceRules.dieSides());
-            car.status = raceRules.statusFor(car.raceRoll);
+            car.status = raceRules.statusFor(car.raceRoll, distanceKm);
             car.raceScore = round2(car.raceRoll * car.effective * (1 + car.gridBonus / 100.0));
         }
+        if(!stageEnds.isEmpty())
+            runStages(cars, grid, stageEnds, totalLaps, raceRules, scoring, timing);
 
         List<Car> order = finishingOrder(cars);
         int position = 1;
@@ -115,11 +137,11 @@ public final class RaceSimulator {
         awardFastestLap(order, scoring);
         for(Car car : order)
             car.points = (car.status.isClassified() ? scoring.pointsForPosition(car.position) : 0)
-                + (car.gridPosition == 1 ? scoring.getPoleBonus() : 0) + (car.fastestLap ? scoring.getFastestLapBonus() : 0);
-        assignLaps(order, totalLaps, timing);
-        assignTimes(order, totalLaps, timing.lapMillis(track.getLengthMetres(), track.getTrackType(), series.getTier()), timing);
+                + (car.gridPosition == 1 ? scoring.getPoleBonus() : 0) + (car.fastestLap ? scoring.getFastestLapBonus() : 0) + car.stagePoints;
+        assignLaps(order, totalLaps, timing, stageEnds.isEmpty());
+        assignTimes(order, totalLaps, world.lapMillisFor(seriesId, track), timing);
 
-        return world.addRaceResult(seriesId, order.stream().map(Car::toEntry).toList());
+        return world.addRaceResult(seriesId, order.stream().flatMap(c -> c.toEntries().stream()).toList());
     }
 
     private static Season currentSeason(World world){
@@ -173,10 +195,67 @@ public final class RaceSimulator {
     // DNFs retire in the last part of the race, unclassified DNFs earlier; within each
     // group laps are sorted so nobody listed higher completed fewer. DSQ cars ran the
     // full distance; DNS cars none.
-    private void assignLaps(List<Car> order, int totalLaps, TimingRules timing){
+    // Stage cars before the race scores: DNF laps first (longest-lasting to the best roll x
+    // rating, grid order breaking ties), then each stage among the cars still running, then
+    // each starter's bonus and race score for the run to the finish
+    private void runStages(List<Car> cars, List<Car> grid, List<Integer> ends, int totalLaps, RaceRules raceRules, ScoringSystem scoring, TimingRules timing){
+        List<Car> byRaw = cars.stream().filter(c -> c.gridPosition > 0)
+            .sorted(Comparator.comparingDouble((Car c) -> -c.raceRoll * c.effective).thenComparingInt(c -> c.gridPosition)).toList();
+        drawDnfLaps(byRaw, totalLaps, timing);
+        java.util.Map<Car, Integer> previous = new java.util.HashMap<>();
+        for(Car car : grid){
+            previous.put(car, car.gridPosition);
+            car.stageRolls = new int[ends.size()];
+            car.stagePositions = new int[ends.size()];
+        }
+        int previousCount = grid.size();
+        for(int k = 0; k < ends.size(); k++){
+            int end = ends.get(k);
+            int remaining = totalLaps - (k == 0 ? 0 : ends.get(k - 1));
+            List<Car> running = grid.stream().filter(c -> runningAt(c, end)).toList();
+            java.util.Map<Car, Double> scores = new java.util.HashMap<>();
+            for(Car car : running){
+                car.stageRolls[k] = dice.roll(raceRules.dieSides());
+                double bonus = raceRules.stageBonusPercent(previous.get(car), previousCount, totalLaps, remaining);
+                scores.put(car, round2(car.stageRolls[k] * car.effective * (1 + bonus / 100.0)));
+            }
+            List<Car> ranked = rank(running, Comparator.comparingDouble((Car c) -> scores.get(c)).reversed());
+            java.util.Map<Car, Integer> positions = new java.util.HashMap<>();
+            for(int i = 0; i < ranked.size(); i++){
+                Car car = ranked.get(i);
+                car.stagePositions[k] = i + 1;
+                positions.put(car, i + 1);
+                if(car.status != FinishStatus.DSQ)
+                    car.stagePoints += scoring.stagePointsForPosition(i + 1);
+            }
+            previous = positions;
+            previousCount = ranked.size();
+        }
+        int lastEnd = ends.get(ends.size() - 1);
+        for(Car car : grid){
+            Integer position = previous.get(car);
+            car.gridBonus = position == null ? 0 : raceRules.stageBonusPercent(position, previousCount, totalLaps, totalLaps - lastEnd);
+            car.raceScore = round2(car.raceRoll * car.effective * (1 + car.gridBonus / 100.0));
+        }
+    }
+
+    private static boolean runningAt(Car car, int lap){
+        return switch(car.status){
+            case FINISHED, DSQ -> true;
+            case DNF_CLASSIFIED, DNF_NOT_CLASSIFIED -> car.laps >= lap;
+            default -> false;
+        };
+    }
+
+    private void drawDnfLaps(List<Car> order, int totalLaps, TimingRules timing){
         int classifiedFrom = timing.classifiedDnfMinLaps(totalLaps);
         assignDnfLaps(order, FinishStatus.DNF_CLASSIFIED, classifiedFrom, totalLaps - 1);
         assignDnfLaps(order, FinishStatus.DNF_NOT_CLASSIFIED, 0, Math.max(0, classifiedFrom - 1));
+    }
+
+    private void assignLaps(List<Car> order, int totalLaps, TimingRules timing, boolean drawDnfs){
+        if(drawDnfs)
+            drawDnfLaps(order, totalLaps, timing);
         for(Car car : order){
             if(car.status == FinishStatus.FINISHED || car.status == FinishStatus.DSQ)
                 car.laps = totalLaps;
@@ -245,12 +324,14 @@ public final class RaceSimulator {
         return Math.round(value * 100.0) / 100.0;
     }
 
-    // One driver's race in progress
+    // A driver in a car, with their starting rating and track adjustment
+    private record Member(long driverId, double rating, double adjustment){}
+
+    // One car's race in progress: a single driver, or a shared car's crew
     private static final class Car {
-        final long driverId;
+        final List<Member> crew;
+        final int car;               // 0 without shared cars, else the car within the team
         final long teamId;
-        final double driverRating;
-        final double driverAdjustment;
         final double teamRating;
         final double teamAdjustment;
         final double effective;
@@ -266,20 +347,29 @@ public final class RaceSimulator {
         int points;
         int laps;
         long timeMillis;
+        int[] stageRolls = new int[0];
+        int[] stagePositions = new int[0];
+        int stagePoints;
 
-        Car(long driverId, long teamId, double driverRating, double driverAdjustment, double teamRating, double teamAdjustment){
-            this.driverId = driverId;
+        // Effective rating: the crew's average rating with their adjustments, plus the team's
+        Car(List<Member> crew, int car, long teamId, double teamRating, double teamAdjustment){
+            this.crew = List.copyOf(crew);
+            this.car = car;
             this.teamId = teamId;
-            this.driverRating = driverRating;
-            this.driverAdjustment = driverAdjustment;
             this.teamRating = teamRating;
             this.teamAdjustment = teamAdjustment;
-            this.effective = Math.round((driverRating + driverAdjustment + teamRating + teamAdjustment) * 100.0) / 100.0;
+            double drivers = crew.stream().mapToDouble(m -> m.rating() + m.adjustment()).average().getAsDouble();
+            this.effective = Math.round((drivers + teamRating + teamAdjustment) * 100.0) / 100.0;
         }
 
-        RaceEntry toEntry(){
+        // One entry per crew member, sharing the car's result
+        List<RaceEntry> toEntries(){
+            return crew.stream().map(this::toEntry).toList();
+        }
+
+        RaceEntry toEntry(Member member){
             boolean raced = status != FinishStatus.DNQ;
-            return new RaceEntry(driverId, teamId, driverRating, driverAdjustment, teamRating, teamAdjustment,
+            return new RaceEntry(member.driverId(), teamId, member.rating(), member.adjustment(), teamRating, teamAdjustment,
                 qualifyingRoll, qualifyingScore,
                 raced ? OptionalInt.of(gridPosition) : OptionalInt.empty(),
                 raced ? OptionalInt.of(raceRoll) : OptionalInt.empty(),
@@ -289,7 +379,8 @@ public final class RaceSimulator {
                 status == FinishStatus.FINISHED ? OptionalLong.of(timeMillis) : OptionalLong.empty(),
                 status,
                 position > 0 ? OptionalInt.of(position) : OptionalInt.empty(),
-                points, gridPosition == 1, fastestLap);
+                points, gridPosition == 1, fastestLap,
+                java.util.Arrays.stream(stageRolls).boxed().toList(), java.util.Arrays.stream(stagePositions).boxed().toList(), stagePoints, car);
         }
     }
 }

@@ -84,4 +84,67 @@ public class ViewsSmokeTest {
         String[] parts = score.split("–");
         return parts[1] + "–" + parts[0];
     }
+
+    // "Name (Country) retires after N wins and M podiums, last with Team in the Series"
+    @Test void retirementHeadlinesTellTheCareer() throws Exception {
+        Game game = new Game(new SaveManager(dir));
+        game.quickStart("Retirements");
+        World world = game.requireWorld();
+        game.finishSeason();
+        game.finishAdditions();
+        Driver retired = world.drivers().stream()   // a retiree who raced, else anyone who raced (the headline reads the same)
+            .filter(d -> world.careerStats(d.getId()).starts() > 0)
+            .min(java.util.Comparator.comparing((Driver d) -> d.getStatus() != io.rollingstart.DriverStatus.RETIRED)).orElseThrow();
+        var stats = world.careerStats(retired.getId());
+        String headline = NewsViews.retirementHeadline(world, retired, stats);
+        assertTrue(headline.startsWith(retired.getName() + " (" + retired.getNationality().getDisplayName() + ") retires "), headline);
+        assertTrue(headline.contains(stats.podiums() + (stats.podiums() == 1 ? " podium" : " podiums") + ", last with "), headline);
+        assertTrue(headline.matches(".+, last with .+ in the .+"), headline);
+        io.rollingstart.CareerStats champion = new io.rollingstart.CareerStats(50, 9, 20, 4, 3, 900, 2);
+        assertTrue(NewsViews.retirementHeadline(world, retired, champion).contains(" retires with 2 titles, 9 wins and 20 podiums, last with "));
+    }
+
+    // A Quick Start career whose top series switches to stages and NASCAR-style playoffs:
+    // two seasons play through, and the tables, marks and news follow the playoffs
+    @Test void playoffsAndStagesThroughWholeSeasons() throws Exception {
+        Game game = new Game(new SaveManager(dir));
+        game.quickStart("Playoffs");
+        World world = game.requireWorld();
+        io.rollingstart.Series premier = world.allSeries().iterator().next();
+        game.finishSeason();
+        var old = world.scoringSystem(premier.getScoringSystemId());
+        var stock = world.addScoringSystem("Stock", old.getRacePoints(), old.getPoleBonus(), old.getFastestLapBonus(), old.getFastestLapCutoff(), List.of(10, 9, 8, 7, 6, 5, 4, 3, 2, 1));
+        world.changeScoringSystem(premier.getId(), stock.getId());
+        world.changeStages(premier.getId(), 3);
+        world.changePlayoffs(premier.getId(), io.rollingstart.PlayoffFormat.preset());
+        for(int season = 0; season < 2; season++){
+            if(season > 0)
+                game.finishSeason();
+            game.finishAdditions();
+            OffseasonRunner runner = game.runner();
+            for(PlannedTeam planned : world.pendingNewTeams())
+                runner.nameTeam(world, planned, TeamDetails.withNewOrganization("Newcomer " + world.teams().size(), Nationality.ITA, "Owner " + world.organizations().size()));
+            if(world.newTeamsPlanned())
+                game.advance();
+            runner.confirmCalendars(world, OffseasonRunner.suggestedCalendars(world));
+        }
+        game.finishSeason();
+        int year = world.currentSeason().get().getYear();
+        var table = world.season(year).finalStandings(premier.getId()).get();
+        assertTrue(table.playoffs());
+        Map<String, Object> view = BrowseViews.finalTable(world, premier.getId(), year);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) view.get("drivers");
+        assertEquals("CHAMPION", rows.get(0).get("playoff"));
+        assertEquals(16, rows.stream().filter(r -> r.containsKey("playoff")).count());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) NewsViews.news(world, year).get("items");
+        List<String> headlines = items.stream().map(i -> (String) i.get("headline")).toList();
+        assertTrue(headlines.stream().anyMatch(h -> h.endsWith("regular-season champion")), headlines.toString());
+        assertTrue(headlines.stream().anyMatch(h -> h.equals("16 drivers make the " + premier.getName() + " playoffs")));
+        assertEquals(3, headlines.stream().filter(h -> h.endsWith("out of the " + premier.getName() + " playoffs")).count());
+        assertTrue(headlines.stream().anyMatch(h -> h.endsWith("will race for the " + premier.getName() + " title")));
+        assertTrue(headlines.stream().noneMatch(h -> h.contains("clinches the " + premier.getName())));
+        assertTrue(world.careerStats(table.driverChampion()).championships() >= 1);
+    }
 }

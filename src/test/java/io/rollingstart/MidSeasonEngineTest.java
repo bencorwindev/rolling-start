@@ -179,8 +179,6 @@ public class MidSeasonEngineTest {
             TestWorld w = TestWorld.sharedOrganization(NO_INJURIES);
             Driver crossover = addDriver(w, "Crossover", 2008, 1.0);
             w.world.addAcademyContract(crossover.getId(), w.o(0));
-            Driver teamOneAcademy = addDriver(w, "Academy", 2008, 1.4);
-            w.world.addAcademyContract(teamOneAcademy.getId(), w.o(1));
             Driver reserve = addDriver(w, "Reserve", 2000, 0.8);
             w.signRace(w.d(0), w.t(0), 1);
             w.signRace(w.d(1), w.t(0), 1);

@@ -1,9 +1,13 @@
 package io.rollingstart;
 
+import java.util.List;
+
 // A championship within a pyramid. Created only by the user; series never fold
-// and never change pyramid, tier or cars per team. Rules that involve other
-// series (one tier-1 series per pyramid, no tier gaps, valid scoring system ID)
-// and the Rules minimum for minTeams are checked by World, not here.
+// and never change pyramid or tier. Between seasons the user may rename it and
+// change its cars per team, team limits, race length and scoring system. Rules
+// that involve other series (one tier-1 series per pyramid, no tier gaps, valid
+// scoring system ID), the Rules minimum for minTeams and when changes may happen
+// are checked by World, not here.
 public class Series {
     private String abbreviation = "XX";   // set by World when added
 
@@ -19,33 +23,152 @@ public class Series {
     }
 
     private final long id;
-    private final String name;
+    private final NameHistory name;
     private final long pyramidId;
     private final int tier;
-    private final int carsPerTeam;
-    private final int minTeams;
-    private final int maxTeams;
+    private int carsPerTeam;
+    private int minTeams;
+    private int maxTeams;
     private long scoringSystemId;
+    private RaceLength raceLength;
+    private int stages = 1;
+    private PlayoffFormat playoffs;   // null: no playoffs
+    private int driversPerCar = 1;    // shared cars (1.1): each car's crew
 
-    Series(long id, String name, long pyramidId, int tier, int carsPerTeam, int minTeams, int maxTeams, long scoringSystemId){
+    public static final int MAX_DRIVERS_PER_CAR = 3;
+
+    void changeDriversPerCar(int drivers){
+        if(drivers < 1 || drivers > MAX_DRIVERS_PER_CAR)
+            throw new IllegalArgumentException("Drivers per car must be from 1 to " + MAX_DRIVERS_PER_CAR);
+        driversPerCar = drivers;
+    }
+
+    public int getDriversPerCar(){
+        return driversPerCar;
+    }
+
+    // Race seats per team: cars × drivers per car
+    public int seatsPerTeam(){
+        return carsPerTeam * driversPerCar;
+    }
+
+    // Classes (1.1): a class is a series of its own that races in its host series' races,
+    // sharing its calendar, race lengths, scoring and stages, with its own teams, cars per
+    // team and team limits. hostSeriesId is null for a series that isn't a class.
+    private Long hostSeriesId;
+    private String className;          // shown with the series name once it has classes (the host too)
+    private double paceOffset;         // a class's lap time is this much slower than its host's (0.1 = 10%)
+
+    void makeClassOf(long hostId, String name, double offset){
+        if(hostId == id)
+            throw new IllegalArgumentException("A series can't be a class of itself");
+        hostSeriesId = hostId;
+        nameClass(name);
+        if(!(offset >= 0 && offset < 1))
+            throw new IllegalArgumentException("Pace offset must be from 0% to below 100%");
+        paceOffset = Math.round(offset * 1000.0) / 1000.0;
+    }
+
+    void nameClass(String name){
+        if(name == null || name.isBlank())
+            throw new IllegalArgumentException("A class needs a name");
+        className = name.strip();
+    }
+
+    // A host whose last class was removed (setup only) goes back to having no class name
+    void clearClassName(){
+        if(isClass())
+            throw new IllegalStateException("A class keeps its name");
+        className = null;
+    }
+
+    public boolean isClass(){
+        return hostSeriesId != null;
+    }
+    public java.util.Optional<Long> getHostSeriesId(){
+        return java.util.Optional.ofNullable(hostSeriesId);
+    }
+    public java.util.Optional<String> getClassName(){
+        return java.util.Optional.ofNullable(className);
+    }
+    public double getPaceOffset(){
+        return paceOffset;
+    }   // 1 = no stages; otherwise equal stages, with stage points at each end before the finish
+
+    Series(long id, String name, long pyramidId, int tier, int carsPerTeam, int minTeams, int maxTeams, long scoringSystemId, RaceLength raceLength){
         this.id = id;
-        if(name == null || name.isEmpty())
-            throw new IllegalArgumentException("Name must not be empty");
-        this.name = name;
+        this.name = new NameHistory(name);
         this.pyramidId = pyramidId;
         if(tier < 1)
             throw new IllegalArgumentException("Tier must be at least 1");
         this.tier = tier;
-        if(carsPerTeam < 1)
-            throw new IllegalArgumentException("Cars per team must be at least 1");
-        this.carsPerTeam = carsPerTeam;
-        if(minTeams < 1)
-            throw new IllegalArgumentException("Minimum teams must be at least 1");
-        this.minTeams = minTeams;
-        if(maxTeams < minTeams)
-            throw new IllegalArgumentException("Maximum teams must be at least the minimum teams");
-        this.maxTeams = maxTeams;
+        changeCarsPerTeam(carsPerTeam);
+        changeTeamLimits(minTeams, maxTeams);
         this.scoringSystemId = scoringSystemId;
+        changeRaceLength(raceLength);
+    }
+
+    // lastSeason is the old name's final season, or null to replace it outright (setup)
+    void rename(String newName, Integer lastSeason){
+        name.rename(newName, lastSeason);
+    }
+
+    void restoreEarlierNames(List<EarlierName> earlier){
+        name.restore(earlier);
+    }
+
+    void changeCarsPerTeam(int newCarsPerTeam){
+        if(newCarsPerTeam < 1)
+            throw new IllegalArgumentException("Cars per team must be at least 1");
+        carsPerTeam = newCarsPerTeam;
+    }
+
+    void changeTeamLimits(int newMinTeams, int newMaxTeams){
+        if(newMinTeams < 1)
+            throw new IllegalArgumentException("Minimum teams must be at least 1");
+        if(newMaxTeams < newMinTeams)
+            throw new IllegalArgumentException("Maximum teams must be at least the minimum teams");
+        minTeams = newMinTeams;
+        maxTeams = newMaxTeams;
+    }
+
+    void changeStages(int newStages){
+        if(newStages < 1 || newStages > MAX_STAGES)
+            throw new IllegalArgumentException("Stages must be from 1 (none) to " + MAX_STAGES);
+        stages = newStages;
+    }
+
+    public static final int MAX_STAGES = 5;
+
+    void changePlayoffs(PlayoffFormat newPlayoffs){
+        playoffs = newPlayoffs;
+    }
+
+    public java.util.Optional<PlayoffFormat> getPlayoffs(){
+        return java.util.Optional.ofNullable(playoffs);
+    }
+
+    public int getStages(){
+        return stages;
+    }
+
+    // The lap each stage before the finish ends on, for a race of totalLaps: equal stages,
+    // rounded to whole laps (fewer stages if the race is too short to split)
+    public static java.util.List<Integer> stageEndLaps(int stages, int totalLaps){
+        java.util.List<Integer> ends = new java.util.ArrayList<>();
+        for(int k = 1; k < stages; k++){
+            int end = (int) Math.round((double) totalLaps * k / stages);
+            if(end >= 1 && end < totalLaps && (ends.isEmpty() || end > ends.get(ends.size() - 1)))
+                ends.add(end);
+        }
+        return java.util.List.copyOf(ends);
+    }
+
+    // Future races only; past results store their own lap counts
+    void changeRaceLength(RaceLength newRaceLength){
+        if(newRaceLength == null)
+            throw new IllegalArgumentException("Race length must not be null");
+        raceLength = newRaceLength;
     }
 
     // Switches the scoring system; World checks that the ID refers to a real scoring system
@@ -66,7 +189,7 @@ public class Series {
 
     @Override
     public String toString(){
-        return name + " (ID: " + id + ", Pyramid ID: " + pyramidId + ", Tier: " + tier + ", Cars per team: " + carsPerTeam + ", Teams: " + minTeams + "-" + maxTeams + ", Scoring system ID: " + scoringSystemId + ")";
+        return getName() + " (ID: " + id + ", Pyramid ID: " + pyramidId + ", Tier: " + tier + ", Cars per team: " + carsPerTeam + ", Teams: " + minTeams + "-" + maxTeams + ", Scoring system ID: " + scoringSystemId + ", Race length: " + raceLength + ")";
     }
 
     @Override
@@ -85,8 +208,19 @@ public class Series {
     public long getId(){
         return id;
     }
+    // The current name
     public String getName(){
-        return name;
+        return name.current();
+    }
+    // The name the series raced under in a season
+    public String getName(int season){
+        return name.in(season);
+    }
+    public List<EarlierName> getEarlierNames(){
+        return name.earlier();
+    }
+    public RaceLength getRaceLength(){
+        return raceLength;
     }
     public long getPyramidId(){
         return pyramidId;

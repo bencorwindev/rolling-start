@@ -105,8 +105,13 @@ public final class OffseasonRunner {
 
     // Sets next season's calendars and carries on to the next pause (the season start)
     public Pause confirmCalendars(World world, Map<Long, List<Long>> calendars){
+        return confirmCalendars(world, calendars, Map.of());
+    }
+
+    // As above, with some races given their own length (series ID to round to length)
+    public Pause confirmCalendars(World world, Map<Long, List<Long>> calendars, Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths){
         requireStep(world, 5);
-        world.setCalendars(calendars);
+        world.setCalendars(calendars, raceLengths);
         world.advanceOffseason();
         return advance(world);
     }
@@ -119,6 +124,12 @@ public final class OffseasonRunner {
             if(last.getCalendars().containsKey(series.getId()))
                 calendars.put(series.getId(), List.copyOf(last.getCalendars().get(series.getId())));
         return calendars;
+    }
+
+    // Last season's races with their own length, for the series that raced (they go with the suggested calendars)
+    public static Map<Long, Map<Integer, io.rollingstart.RaceLength>> suggestedRaceLengths(World world){
+        Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
+        return Map.copyOf(last.getRaceLengths());
     }
 
     private static void requireStep(World world, int step){

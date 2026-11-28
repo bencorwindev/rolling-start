@@ -13,6 +13,14 @@ import java.util.OptionalLong;
 // noise and there is no world seed); only finishers have one. DNQ and DSQ entries have no race position.
 // The die size and which roll produces which status are Rules' business; the
 // race validator checks them.
+//
+// In a race with stages, every entry that started has one stage roll and one stage
+// position per stage before the finish (position 0, roll 0: not running at that
+// stage's end); stagePoints is what those positions earned, and points includes it.
+//
+// Shared cars: car is the 1-based car within the team (0 when every driver has a car of
+// their own). Every crew member has an entry with the car's rolls, grid, scores, laps,
+// time, status, position and points, and their own ratings.
 public record RaceEntry(
         long driverId,
         long teamId,
@@ -32,7 +40,29 @@ public record RaceEntry(
         OptionalInt position,
         int points,
         boolean pole,
-        boolean fastestLap) {
+        boolean fastestLap,
+        java.util.List<Integer> stageRolls,
+        java.util.List<Integer> stagePositions,
+        int stagePoints,
+        int car) {
+
+    // An entry in a car of one's own
+    public RaceEntry(long driverId, long teamId, double driverRating, double driverTrackAdjustment, double teamRating, double teamTrackAdjustment,
+                     int qualifyingRoll, double qualifyingScore, OptionalInt gridPosition, OptionalInt raceRoll, OptionalDouble gridBonusPercent,
+                     OptionalDouble raceScore, OptionalInt lapsCompleted, OptionalLong raceTimeMillis, FinishStatus status, OptionalInt position,
+                     int points, boolean pole, boolean fastestLap, java.util.List<Integer> stageRolls, java.util.List<Integer> stagePositions, int stagePoints){
+        this(driverId, teamId, driverRating, driverTrackAdjustment, teamRating, teamTrackAdjustment, qualifyingRoll, qualifyingScore, gridPosition,
+            raceRoll, gridBonusPercent, raceScore, lapsCompleted, raceTimeMillis, status, position, points, pole, fastestLap, stageRolls, stagePositions, stagePoints, 0);
+    }
+
+    // An entry in a race without stages
+    public RaceEntry(long driverId, long teamId, double driverRating, double driverTrackAdjustment, double teamRating, double teamTrackAdjustment,
+                     int qualifyingRoll, double qualifyingScore, OptionalInt gridPosition, OptionalInt raceRoll, OptionalDouble gridBonusPercent,
+                     OptionalDouble raceScore, OptionalInt lapsCompleted, OptionalLong raceTimeMillis, FinishStatus status, OptionalInt position,
+                     int points, boolean pole, boolean fastestLap){
+        this(driverId, teamId, driverRating, driverTrackAdjustment, teamRating, teamTrackAdjustment, qualifyingRoll, qualifyingScore, gridPosition,
+            raceRoll, gridBonusPercent, raceScore, lapsCompleted, raceTimeMillis, status, position, points, pole, fastestLap, java.util.List.of(), java.util.List.of(), 0, 0);
+    }
 
     public RaceEntry {
         if(driverRating < 0.5 || driverRating > 2.5 || teamRating < 0.5 || teamRating > 2.5)
@@ -83,9 +113,32 @@ public record RaceEntry(
         if(pole != onPole)
             throw new IllegalArgumentException("Pole belongs exactly to the driver starting first on the grid");
 
-        if(points < 0)
-            throw new IllegalArgumentException("Points must not be negative");
-        if(points > 0 && !status.isClassified() && !pole)
+        if(stageRolls == null || stagePositions == null)
+            throw new IllegalArgumentException("Stage rolls and positions must not be null");
+        try{
+            stageRolls = java.util.List.copyOf(stageRolls);
+            stagePositions = java.util.List.copyOf(stagePositions);
+        }
+        catch(NullPointerException e){
+            throw new IllegalArgumentException("Stage rolls and positions must not contain null values");
+        }
+        if(stageRolls.size() != stagePositions.size())
+            throw new IllegalArgumentException("Each stage needs a roll and a position");
+        if(!raced && !stageRolls.isEmpty())
+            throw new IllegalArgumentException("A DNQ has no stage results");
+        for(int i = 0; i < stageRolls.size(); i++){
+            if(stageRolls.get(i) < 0 || stagePositions.get(i) < 0)
+                throw new IllegalArgumentException("Stage rolls and positions must not be negative");
+            if((stageRolls.get(i) == 0) != (stagePositions.get(i) == 0))
+                throw new IllegalArgumentException("A stage roll and position go together: both 0 when not running");
+        }
+        if(stagePoints < 0)
+            throw new IllegalArgumentException("Stage points must not be negative");
+        if(car < 0)
+            throw new IllegalArgumentException("Car must not be negative");
+        if(points < stagePoints)
+            throw new IllegalArgumentException("Points include the stage points");
+        if(points > stagePoints && !status.isClassified() && !pole)
             throw new IllegalArgumentException("Only classified drivers or the pole sitter can score points");
         if(fastestLap && !status.isEligibleForFastestLap())
             throw new IllegalArgumentException(status.getDisplayName() + " is not eligible for fastest lap");
@@ -94,6 +147,16 @@ public record RaceEntry(
     private static void checkRoll(int roll, String label){
         if(roll < 1)
             throw new IllegalArgumentException(label + " must be at least 1");
+    }
+
+    // True if both entries are the same shared car (same team and car)
+    public boolean sameCar(RaceEntry other){
+        return car > 0 && car == other.car && teamId == other.teamId;
+    }
+
+    // Stages won (first at a stage's end)
+    public int stageWins(){
+        return (int) stagePositions.stream().filter(p -> p == 1).count();
     }
 
     // Driver rating + driver track adjustment + team rating + team track adjustment, at race time

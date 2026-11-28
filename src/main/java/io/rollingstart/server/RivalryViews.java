@@ -50,8 +50,8 @@ final class RivalryViews {
             RaceEntry me = entries.get(mine);
             for(int i = 0; i < entries.size(); i++){
                 RaceEntry other = entries.get(i);
-                if(i == mine || other.teamId() != me.teamId())
-                    continue;
+                if(i == mine || other.teamId() != me.teamId() || other.sameCar(me))
+                    continue;   // crewmates in a shared car aren't measured against each other
                 HeadToHead h = pairs.computeIfAbsent(other.driverId() + ":" + me.teamId(), k -> new HeadToHead());
                 h.teammate = other.driverId();
                 h.team = me.teamId();
@@ -70,7 +70,7 @@ final class RivalryViews {
         for(HeadToHead h : pairs.values()){
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("teammate", BrowseViews.driverLink(world, h.teammate));
-            row.put("team", BrowseViews.teamLink(world, h.team));
+            row.put("team", BrowseViews.teamLink(world, h.team, h.lastYear));
             row.put("years", h.firstYear == h.lastYear ? String.valueOf(h.firstYear) : h.firstYear + "–" + h.lastYear);
             row.put("races", h.races);
             row.put("qualifying", h.qualifyingAhead + "–" + h.qualifyingBehind);
@@ -100,16 +100,19 @@ final class RivalryViews {
         Map<Pair, Rivalry> rivalries = new HashMap<>();
         for(RaceResult result : world.raceResults()){
             double weight = HallOfFame.weight(world, result.getSeriesId());
-            List<RaceEntry> entries = result.getEntries();
-            for(int i = 0; i + 1 < entries.size() && i + 1 < CLOSE_TOP; i++){
-                RaceEntry x = entries.get(i), y = entries.get(i + 1);
-                if(!x.status().isClassified() || !y.status().isClassified())
+            List<RaceEntry> cars = result.carLeads();   // neighbouring cars; every crew member of each
+            for(int i = 0; i + 1 < cars.size() && i + 1 < CLOSE_TOP; i++){
+                RaceEntry xCar = cars.get(i), yCar = cars.get(i + 1);
+                if(!xCar.status().isClassified() || !yCar.status().isClassified())
                     continue;
+                for(RaceEntry x : result.crewOf(xCar))
+                    for(RaceEntry y : result.crewOf(yCar)){
                 Rivalry r = rivalries.computeIfAbsent(Pair.of(x.driverId(), y.driverId()), k -> new Rivalry());
                 r.score += weight;
                 r.closeFights++;
                 if(x.teamId() == y.teamId())
                     r.teammates = true;
+                    }
             }
         }
         for(Season season : world.seasons())
@@ -121,7 +124,7 @@ final class RivalryViews {
                     SeriesStandings s = table.get();
                     Rivalry r = rivalries.computeIfAbsent(Pair.of(s.drivers().get(0).id(), s.drivers().get(1).id()), k -> new Rivalry());
                     r.score += TITLE_FIGHT * HallOfFame.weight(world, series.getId());
-                    r.titleFights.add(series.getName() + " " + season.getYear());
+                    r.titleFights.add(series.getName(season.getYear()) + " " + season.getYear());
                 }
         return rivalries;
     }

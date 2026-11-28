@@ -112,9 +112,8 @@ public final class ProgressionEngine {
     private static Map<Long, Integer> placesAboveExpected(World world, Season season){
         Map<Long, Integer> places = new HashMap<>();
         for(long seriesId : season.getCalendars().keySet()){
-            var standings = season.finalStandings(seriesId).get();
             world.expectedPositions(season.getYear(), seriesId).forEach((driverId, expected) -> {
-                int actual = standings.driverPosition(driverId);
+                int actual = world.resultPosition(driverId, season.getYear(), seriesId);   // regular season for a series with playoffs
                 if(actual > 0)
                     places.put(driverId, expected - actual);
             });

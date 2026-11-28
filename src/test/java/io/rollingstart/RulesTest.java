@@ -26,6 +26,25 @@ public class RulesTest {
     class Race{
         RaceRules rules = RaceRules.defaults();
 
+        // DNF ranges scale with the square root of distance ÷ 300 km; finishing gives way
+        @Test void dnfRangesScaleWithDistance(){
+            assertEquals(rules.raceRolls(), rules.rollsFor(300));
+            assertEquals(List.of(new RollRange(DNS, 1, 1), new RollRange(DSQ, 2, 2), new RollRange(DNF_NOT_CLASSIFIED, 3, 8),
+                new RollRange(DNF_CLASSIFIED, 9, 13), new RollRange(FINISHED, 14, 100)), rules.rollsFor(600));   // 8 × √2 ≈ 11
+            assertEquals(List.of(new RollRange(DNS, 1, 1), new RollRange(DSQ, 2, 2), new RollRange(DNF_NOT_CLASSIFIED, 3, 5),
+                new RollRange(DNF_CLASSIFIED, 6, 8), new RollRange(FINISHED, 9, 100)), rules.rollsFor(150));     // 8 × √½ ≈ 6
+            assertEquals(new RollRange(FINISHED, 28, 100), rules.rollsFor(5_000).get(4));                      // capped at 25
+            assertEquals(new RollRange(FINISHED, 4, 100), rules.rollsFor(0.1).get(rules.rollsFor(0.1).size() - 1));   // never below 1
+            assertEquals(DNF_CLASSIFIED, rules.statusFor(12, 600));
+            assertEquals(FINISHED, rules.statusFor(12, 300));
+            assertThrows(IllegalArgumentException.class, () -> rules.rollsFor(0));
+        }
+        @Test void aReferenceOfZeroTurnsScalingOff(){
+            RaceRules flat = new RaceRules(100, 1, 10.0, rules.raceRolls(), 0, 25);
+            assertEquals(rules.raceRolls(), flat.rollsFor(5_000));
+            assertThrows(IllegalArgumentException.class, () -> new RaceRules(100, 1, 10.0, rules.raceRolls(), -1, 25));
+            assertThrows(IllegalArgumentException.class, () -> new RaceRules(100, 1, 10.0, rules.raceRolls(), 300, -1));
+        }
         @Test void defaultRollTable(){
             assertEquals(DNS, rules.statusFor(1));
             assertEquals(DSQ, rules.statusFor(2));

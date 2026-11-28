@@ -43,7 +43,7 @@ public final class RookieGenerator {
         int openSeats = 0;
         for(Team team : world.teams())
             if(team.getStatus() == TeamStatus.ACTIVE)
-                openSeats += world.series(team.getSeriesId()).getCarsPerTeam() - world.raceDriversOf(team.getId(), year, 1).size();
+                openSeats += world.series(team.getSeriesId()).seatsPerTeam() - world.raceDriversOf(team.getId(), year, 1).size();
         int eligible = 0;
         for(Driver driver : world.drivers())
             if(driver.getStatus() != DriverStatus.RETIRED && world.raceContractOf(driver.getId(), year, 1).isEmpty()

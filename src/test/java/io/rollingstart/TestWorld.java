@@ -25,6 +25,8 @@ final class TestWorld {
     static final long MIN_SALARY = 200_000;          // tier 1 of a one-tier pyramid, 2 cars
     static final long MIN_RESERVE_SALARY = 100_000;
     static final TrackAdjustments NEUTRAL = new TrackAdjustments(0, 0);
+    // 300 km, the DNF reference distance, so race rolls give the plain roll table (60 laps of the road course)
+    static final RaceLength TEST_LENGTH = RaceLength.distanceKm(300);
 
     final World world;
     final Pyramid pyramid;
@@ -59,12 +61,26 @@ final class TestWorld {
         return sharedOrganization(Rules.defaults());
     }
 
+    // As the basic world, but Formula runs one shared car per team with two drivers: the same
+    // two seats per team (drivers 0-1 crew team 0's car, and so on)
+    static TestWorld sharedCars(){
+        return new TestWorld(Rules.defaults(), false, true, 1.5, 1.4, 1.3, 1.2, 1.1, 1.0);
+    }
+
     private TestWorld(Rules rules, boolean teamOneInOrganizationZero, double... driverRatings){
+        this(rules, teamOneInOrganizationZero, false, driverRatings);
+    }
+
+    private TestWorld(Rules rules, boolean teamOneInOrganizationZero, boolean sharedCars, double... driverRatings){
         world = new World(rules, YEAR);
-        pyramid = world.addPyramid("World", 1.0, RaceLength.laps(10));
+        pyramid = world.addPyramid("World", 1.0);
         simple = world.addScoringSystem("Simple", List.of(10, 6, 4, 3, 2, 1), 0, 0, 0);
         bonus = world.addScoringSystem("Bonus", List.of(10, 6, 4, 3, 2, 1), 1, 1, 3);
-        formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId());
+        formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId(), TEST_LENGTH);
+        if(sharedCars){
+            world.changeCarsPerTeam(formula.getId(), 1);
+            world.changeDriversPerCar(formula.getId(), 2);
+        }
         road = world.addTrack("Lakeside", Nationality.CAN, TrackType.ROAD, 5000);
         oval = world.addTrack("Speedway", Nationality.USA, TrackType.OVAL, 4000);
         double[] teamRatings = {1.5, 1.4, 1.3};
@@ -95,7 +111,7 @@ final class TestWorld {
     // organization, rating 1.0) and drivers 6-11 (born 2004, rating 1.0), all signed
     // for one season. Tier 1 minimum salary doubles to $400k once a second tier exists.
     Series addJunior(){
-        Series junior = world.addSeries("Junior", pyramid.getID(), 2, 2, 3, 5, simple.getId());
+        Series junior = world.addSeries("Junior", pyramid.getID(), 2, 2, 3, 5, simple.getId(), TEST_LENGTH);
         for(int i = 0; i < 3; i++)
             teams.add(world.addStartingTeam("Junior " + i, junior.getId(), o(i), Nationality.GBR, 1.0, NEUTRAL));
         for(int i = 0; i < 6; i++)
@@ -297,7 +313,7 @@ final class TestWorld {
                 for(long driverId : world.raceDriversOf(team.getId(), year, round))
                     if(world.absenceCovering(driverId, year, round).isEmpty())
                         seats.add(OptionalLong.of(driverId));
-                while(seats.size() < s.getCarsPerTeam())
+                while(seats.size() < s.seatsPerTeam())
                     seats.add(OptionalLong.empty());
                 all.put(team.getId(), seats);
             }
@@ -394,7 +410,8 @@ final class TestWorld {
         ScoringSystem scoring = world.scoringSystem(s.getScoringSystemId());
         Season season = world.currentSeason().get();
         int round = world.completedRounds() + 1;
-        int laps = world.pyramid(s.getPyramidId()).getRaceLength().lapsFor(world.track(season.trackFor(seriesId, round).getAsLong()).getLengthMetres());
+        int laps = world.totalLapsFor(seriesId, season.getYear(), round);
+        double distanceKm = laps * world.track(season.trackFor(seriesId, round).getAsLong()).getLengthMetres() / 1000.0;
         List<Car> cars = cars(seriesId, rolls);
 
         List<Car> grid = new ArrayList<>(cars.stream().filter(c -> !raceRules.isDnq(c.qualifyingRoll)).toList());
@@ -414,7 +431,7 @@ final class TestWorld {
             double gridBonus = raceRules.gridBonusPercent(gridPositions.get(car.driverId), grid.size());
             bonuses.put(car.driverId, gridBonus);
             scores.put(car.driverId, car.raceRoll * car.effective() * (1 + gridBonus / 100.0));
-            statuses.put(car.driverId, raceRules.statusFor(car.raceRoll));
+            statuses.put(car.driverId, raceRules.statusFor(car.raceRoll, distanceKm));
         }
         List<Car> order = new ArrayList<>(cars);
         order.sort(Comparator.comparing((Car c) -> statuses.get(c.driverId))

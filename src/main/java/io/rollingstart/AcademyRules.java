@@ -33,7 +33,7 @@ public record AcademyRules(
     }
 
     public static AcademyRules defaults(){
-        return new AcademyRules(List.of(3, 3, 2, 2, 1, 1, 0, 0), 1.5, 0.75, 0.5, 0.15, 0.3);
+        return new AcademyRules(List.of(4, 4, 3, 3, 2, 2, 1, 0), 1.5, 0.75, 0.5, 0.15, 0.3);   // 1.1: was 3, 3, 2, 2, 1, 1, 0, 0
     }
 
     public int offers(ManagementStyle style){

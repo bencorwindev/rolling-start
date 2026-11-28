@@ -44,9 +44,9 @@ public class AcademyTest {
             TestWorld w = closed(Rules.defaults(), 1);
             w.toStep(9);
             List<AcademyContract> joined = new AcademyEngine(new RandomDiceRoller(new Random(1))).recruit(w.world);
-            assertEquals(6, joined.size());   // three Neutral organizations, two places each, at least six eligible drivers
+            assertEquals(9, joined.size());   // three Neutral organizations, three places each (1.1), at least nine eligible drivers
             for(Organization org : w.orgs)
-                assertEquals(2, w.world.academyMembers(org.getId(), YEAR + 1).size());
+                assertEquals(3, w.world.academyMembers(org.getId(), YEAR + 1).size());
             for(AcademyContract place : joined)
                 assertTrue(w.world.driver(place.getDriverId()).ageAtThisTime(YEAR + 1) <= 23);
         }
@@ -70,8 +70,8 @@ public class AcademyTest {
             new AcademyEngine(new RandomDiceRoller(new Random(3))).recruit(w.world);
             long chosen = w.world.academyOf(prospect.getId(), YEAR + 1).get().getOrganizationId();
             assertTrue(chosen != small.getId());
-            for(Organization org : w.world.organizations())
-                assertEquals(1, w.world.academyMembers(org.getId(), YEAR + 1).size(), org.getName());
+            for(Organization org : w.world.organizations())   // Small has only a junior team, so it runs no academy
+                assertEquals(org.getId() == small.getId() ? 0 : 1, w.world.academyMembers(org.getId(), YEAR + 1).size(), org.getName());
         }
         @Test void onlyInStepNine(){
             TestWorld w = closed(Rules.defaults(), 4);
@@ -139,8 +139,9 @@ public class AcademyTest {
             w.toStep(9);
             w.world.addAcademyContract(w.d(6), w.o(0));
             w.world.addAcademyContract(w.d(7), w.o(0));
-            Exception e = assertThrows(IllegalStateException.class, () -> w.world.addAcademyContract(w.d(8), w.o(0)));
-            assertEquals("A Neutral organization recruits 2 academy driver(s) a season", e.getMessage());
+            w.world.addAcademyContract(w.d(8), w.o(0));
+            Exception e = assertThrows(IllegalStateException.class, () -> w.world.addAcademyContract(w.d(9), w.o(0)));
+            assertEquals("A Neutral organization recruits 3 academy driver(s) a season", e.getMessage());
         }
         // Kid spends two seasons in Org 0's academy without a seat and leaves; Org 0 can't take them back, Org 1 can
         @Test void neverTheSameAcademyTwice(){

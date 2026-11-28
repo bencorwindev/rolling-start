@@ -9,7 +9,16 @@ import java.util.Set;
 // The pole sitter's race score gets gridBonusMaxPercent, falling in equal steps
 // to 0 for the last starter. raceRolls, ordered by roll, must cover 1 to dieSides
 // exactly once each.
-public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent, List<RollRange> raceRolls) {
+//
+// The DNF ranges are set for a race of dnfReferenceKm. Longer races widen them and
+// shorter ones narrow them, by the square root of distance ÷ dnfReferenceKm (twice
+// the distance, about 1.4 times the DNFs), never past maxDnfRolls in all; finishing
+// gives way. A reference of 0 turns the scaling off.
+public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent, List<RollRange> raceRolls, double dnfReferenceKm, int maxDnfRolls) {
+    public RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent, List<RollRange> raceRolls){
+        this(dieSides, dnqMaxRoll, gridBonusMaxPercent, raceRolls, 300, 25);
+    }
+
     public RaceRules {
         if(dieSides < 2)
             throw new IllegalArgumentException("Die must have at least 2 sides");
@@ -37,6 +46,10 @@ public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent
         if(!seen.contains(FinishStatus.FINISHED))
             throw new IllegalArgumentException("Race roll ranges must include finishing");
         raceRolls = List.copyOf(raceRolls);
+        if(!(dnfReferenceKm >= 0))
+            throw new IllegalArgumentException("DNF reference distance must not be negative");
+        if(maxDnfRolls < 0)
+            throw new IllegalArgumentException("Maximum DNF rolls must not be negative");
     }
 
     // d100: 1 DNS, 2 DSQ, 3-6 DNF not classified, 7-10 DNF classified, 11-100 finish;
@@ -47,7 +60,7 @@ public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent
             new RollRange(FinishStatus.DSQ, 2, 2),
             new RollRange(FinishStatus.DNF_NOT_CLASSIFIED, 3, 6),
             new RollRange(FinishStatus.DNF_CLASSIFIED, 7, 10),
-            new RollRange(FinishStatus.FINISHED, 11, 100)));
+            new RollRange(FinishStatus.FINISHED, 11, 100)), 300, 25);
     }
 
     // Grid bonus for a grid position among `starters` qualifiers: the maximum on
@@ -58,6 +71,15 @@ public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent
         if(starters == 1)
             return 0;
         return Math.round(gridBonusMaxPercent * (starters - gridPosition) / (starters - 1) * 100.0) / 100.0;
+    }
+
+    // In a race with stages, each stage after the first (and the run to the finish) starts
+    // from the previous stage's order, with the grid bonus scaled up by the square root of
+    // total laps ÷ laps remaining: less distance to make up makes track position worth more
+    public double stageBonusPercent(int position, int classified, int totalLaps, int lapsRemaining){
+        if(totalLaps < 1 || lapsRemaining < 1 || lapsRemaining > totalLaps)
+            throw new IllegalArgumentException("Laps remaining must be from 1 to the race distance");
+        return Math.round(gridBonusPercent(position, classified) * Math.sqrt((double) totalLaps / lapsRemaining) * 100.0) / 100.0;
     }
 
     public boolean isDnq(int qualifyingRoll){
@@ -71,6 +93,50 @@ public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent
             if(range.contains(raceRoll))
                 return range.status();
         throw new IllegalStateException("Roll " + raceRoll + " is not covered");   // unreachable: ranges cover 1 to dieSides
+    }
+
+    // The status a race roll gives in a race of the given distance (DNF ranges scaled)
+    public FinishStatus statusFor(int raceRoll, double distanceKm){
+        checkRoll(raceRoll);
+        for(RollRange range : rollsFor(distanceKm))
+            if(range.contains(raceRoll))
+                return range.status();
+        throw new IllegalStateException("Roll " + raceRoll + " is not covered");
+    }
+
+    // The race roll ranges for a race of the given distance
+    public List<RollRange> rollsFor(double distanceKm){
+        if(!(distanceKm > 0))
+            throw new IllegalArgumentException("Distance must be positive");
+        int baseDnf = 0, baseUnclassified = 0, finishing = 0;
+        for(RollRange range : raceRolls){
+            int width = range.maxRoll() - range.minRoll() + 1;
+            if(range.status() == FinishStatus.DNF_CLASSIFIED || range.status() == FinishStatus.DNF_NOT_CLASSIFIED)
+                baseDnf += width;
+            if(range.status() == FinishStatus.DNF_NOT_CLASSIFIED)
+                baseUnclassified = width;
+            if(range.status() == FinishStatus.FINISHED)
+                finishing = width;
+        }
+        if(dnfReferenceKm == 0 || baseDnf == 0)
+            return raceRolls;
+        long scaled = Math.round(baseDnf * Math.sqrt(distanceKm / dnfReferenceKm));
+        int dnf = (int) Math.max(1, Math.min(scaled, Math.min(Math.max(maxDnfRolls, 1), baseDnf + finishing - 1)));
+        int unclassified = (int) Math.round((double) dnf * baseUnclassified / baseDnf);
+        List<RollRange> scaledRolls = new java.util.ArrayList<>();
+        int next = 1;
+        for(RollRange range : raceRolls){
+            int width = switch(range.status()){
+                case DNF_NOT_CLASSIFIED -> unclassified;
+                case DNF_CLASSIFIED -> dnf - unclassified;
+                case FINISHED -> finishing + baseDnf - dnf;
+                default -> range.maxRoll() - range.minRoll() + 1;
+            };
+            if(width > 0)
+                scaledRolls.add(new RollRange(range.status(), next, next + width - 1));
+            next += width;
+        }
+        return List.copyOf(scaledRolls);
     }
 
     public boolean isValidRoll(int roll){

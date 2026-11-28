@@ -318,7 +318,21 @@ public final class MarketEngine {
     private static double reserveValue(World world, Team team, Driver driver, MarketRules rules){
         double potential = world.getRules().progression().potential(driver.ageAtThisTime(world.upcomingYear()), driver.isProdigy());
         boolean academy = world.academyOf(driver.getId(), world.upcomingYear()).filter(a -> a.getOrganizationId() == team.getOrganizationId()).isPresent();
-        return driver.getRating() + rules.reservePotentialWeight() * potential + (academy ? rules.academyBonus() : 0);
+        double loyalty = academy ? rules.academyBonus() : inOrganization(world, driver.getId(), team) ? rules.organizationBonus() : 0;
+        return driver.getRating() + rules.reservePotentialWeight() * potential + loyalty;
+    }
+
+    // Racing or in reserve at another of the team's organization's teams, this season or next
+    static boolean inOrganization(World world, long driverId, Team team){
+        int year = world.signingYear();
+        for(io.rollingstart.SeatContract c : world.contractsOfDriver(driverId)){
+            if(c.getTeamId() == team.getId() || world.team(c.getTeamId()).getOrganizationId() != team.getOrganizationId())
+                continue;
+            int last = c.isTerminated() ? c.getTerminatedSeason() : c.getEndSeason();
+            if(c.getStartSeason() <= year && last >= year - 1)
+                return true;
+        }
+        return false;
     }
 
     // The larger of the reserve minimum or a share of the ask, within what the organization can spend
@@ -342,6 +356,8 @@ public final class MarketEngine {
         value += rules.potentialWeight() * world.getRules().progression().potential(driver.ageAtThisTime(world.signingYear()), driver.isProdigy());
         if(world.academyOf(driverId, world.signingYear()).filter(a -> a.getOrganizationId() == team.getOrganizationId()).isPresent())
             value += rules.academyBonus();
+        else if(inOrganization(world, driverId, team))
+            value += rules.organizationBonus();   // smaller than the academy bonus, and not on top of it
         if(world.allSeries().stream().anyMatch(s -> world.isBarred(driverId, s.getId())))
             value += rules.barredChampionBonus();
         String key = team.getId() + ":" + driverId;
@@ -360,6 +376,8 @@ public final class MarketEngine {
         value += rules.teamStrengthWeight() * Math.max(0, Math.min(1, (strength - 0.5) / 2.0));
         if(world.academyOf(driverId, world.upcomingYear()).filter(a -> a.getOrganizationId() == team.getOrganizationId()).isPresent())
             value += rules.academyLoyalty();
+        else if(inOrganization(world, driverId, team))
+            value += rules.organizationLoyalty();
         if(driver.getNationality() == team.getNationality())
             value += rules.homeBonus();
         String key = team.getId() + ":" + driverId;

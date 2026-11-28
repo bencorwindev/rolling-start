@@ -51,12 +51,12 @@ public class WorldStoreTest {
         w.toStep(9);
         w.world.addAcademyContract(junior.getId(), w.o(0));   // team 1's organization, for the call-up chain
         w.toStep(9);
-        w.world.addAcademyContract(funded.getId(), w.o(1));
+        w.world.addAcademyContract(funded.getId(), w.o(2));
         w.world.addSeatContract(w.d(0), w.t(0), ContractType.RACE, YEAR + 1, TestWorld.salaries(2, 250_000), true, true, Optional.empty());
         for(int i = 1; i < 6; i++)
             w.signRace(w.d(i), w.t(i / 2), 1);
         w.world.addSeatContract(funded.getId(), fourth.getId(), ContractType.RACE, YEAR, TestWorld.salaries(1, TestWorld.MIN_SALARY), false, false,
-            Optional.of(new SeatContract.Subsidy(w.o(1), List.of(75_000L))));
+            Optional.of(new SeatContract.Subsidy(w.o(2), List.of(75_000L))));
         w.signReserve(w.d(2), w.t(0));
         w.start(2);
         w.world.addAbsence(w.d(0), OptionalLong.of(w.t(0)), YEAR, 1, AbsenceReason.ILLNESS);
@@ -163,11 +163,13 @@ public class WorldStoreTest {
             Rules d = Rules.defaults();
             Rules custom = new Rules(d.race(), d.timing(), d.injuries(), d.progression(), d.retirement(), d.generation(), d.contracts(), d.finance(), new UniverseRules(4, 0.5, 2), d.career(), d.market(), d.economy(), d.academy(), d.midSeason(), d.carNumbers(), d.hallOfFame());
             World world = new World(custom, 1990);
-            world.addPyramid("World", 1.0, RaceLength.distanceKm(305));
+            world.addPyramid("World", 1.0);
+            world.addScoringSystem("Points", List.of(10, 6, 4), 0, 0, 0);
+            world.addSeries("Formula", 0, 1, 2, 4, 6, 0, RaceLength.distanceKm(305));
             World loaded = store.load(saved(world));
             assertEquals(custom, loaded.getRules());
             assertEquals(1990, loaded.getFirstYear());
-            assertEquals(RaceLength.distance(305_000), loaded.pyramid(0).getRaceLength());
+            assertEquals(RaceLength.distance(305_000), loaded.series(0).getRaceLength());
         }
         @Test void savingAgainReplacesTheSave() throws IOException {
             TestWorld w = new TestWorld();

@@ -126,8 +126,8 @@ public class OffseasonRunnerTest {
             TestWorld w = closed(6);
             OffseasonRunner runner = runner(6);
             runner.advance(w.world);
-            Pyramid sprint = w.world.addPyramid("Sprint", 0.5, RaceLength.laps(10));
-            Series cup = w.world.addSeries("Sprint Cup", sprint.getID(), 1, 1, 3, 4, w.simple.getId());
+            Pyramid sprint = w.world.addPyramid("Sprint", 0.5);
+            Series cup = w.world.addSeries("Sprint Cup", sprint.getID(), 1, 1, 3, 4, w.simple.getId(), RaceLength.laps(10));
             assertEquals(Pause.NEW_TEAMS, runner.finishAdditions(w.world));
             assertEquals(3, w.world.pendingNewTeams().stream().filter(p -> p.seriesId() == cup.getId()).count());
             nameAll(runner, w.world);

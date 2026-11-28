@@ -1,5 +1,7 @@
 package io.rollingstart;
 
+import java.util.List;
+
 // Owns teams and academies and keeps a running USD balance.
 // Not stored here, per "store facts, calculate the rest": its teams (World looks
 // them up by organization ID), its debt threshold (from its active teams' tiers),
@@ -7,7 +9,7 @@ package io.rollingstart;
 // (from contracts). The starting balance for new organizations will come from Rules.
 public class Organization {
     private final long id;
-    private final String name;
+    private final NameHistory name;
     private final int foundedSeason;
     private OrganizationStatus status;
     private int inactiveSeason;
@@ -17,9 +19,7 @@ public class Organization {
 
     Organization(long id, String name, OrganizationStatus status, int foundedSeason, int inactiveSeason, ManagementStyle managementStyle, long balance){
         this.id = id;
-        if(name == null || name.isEmpty())
-            throw new IllegalArgumentException("Name must not be empty");
-        this.name = name;
+        this.name = new NameHistory(name);
         if(status == null)
             throw new IllegalArgumentException("Status must not be null");
         this.status = status;
@@ -74,7 +74,7 @@ public class Organization {
 
     @Override
     public String toString(){
-        return name + ", ID: " + id + ", Status: " + status + ", Founded Season: " + foundedSeason + ", Inactive Season: " + inactiveSeason + ", Management: " + managementStyle.getDisplayName() + ", Balance: $" + balance;
+        return getName() + ", ID: " + id + ", Status: " + status + ", Founded Season: " + foundedSeason + ", Inactive Season: " + inactiveSeason + ", Management: " + managementStyle.getDisplayName() + ", Balance: $" + balance;
     }
 
     @Override
@@ -93,8 +93,25 @@ public class Organization {
     public long getId(){
         return id;
     }
+    // The current name
     public String getName(){
-        return name;
+        return name.current();
+    }
+    // The name used in a season
+    public String getName(int season){
+        return name.in(season);
+    }
+    public List<EarlierName> getEarlierNames(){
+        return name.earlier();
+    }
+
+    // lastSeason is the old name's final season, or null to replace it outright (setup)
+    void rename(String newName, Integer lastSeason){
+        name.rename(newName, lastSeason);
+    }
+
+    void restoreEarlierNames(List<EarlierName> earlier){
+        name.restore(earlier);
     }
     public OrganizationStatus getStatus(){
         return status;

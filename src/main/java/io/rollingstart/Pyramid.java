@@ -1,5 +1,7 @@
 package io.rollingstart;
 
+import java.util.List;
+
 public class Pyramid {
     private String abbreviation = "XX";   // set by World when added
 
@@ -15,16 +17,13 @@ public class Pyramid {
     }
 
     private final long ID;
-    private final String name;
+    private final NameHistory name;
     private final double prestige;
-    private RaceLength raceLength;
 
-    Pyramid(long ID, String name, double prestige, RaceLength raceLength){
+    // Prestige never changes: the market, money and the Hall of Fame all rest on it
+    Pyramid(long ID, String name, double prestige){
         this.ID = ID;
-        if(name != null && !name.isEmpty())
-            this.name = name;
-        else
-            throw new IllegalArgumentException("Name must not be empty");
+        this.name = new NameHistory(name);
         double newPrestige = Math.round(prestige*100.0)/100.0;
         if(newPrestige < 0.01)
             throw new IllegalArgumentException("Prestige must be a value between 0.01 and 1, inclusive");
@@ -32,34 +31,38 @@ public class Pyramid {
             throw new IllegalArgumentException("Prestige must be a value between 0.01 and 1, inclusive");
         else
             this.prestige = newPrestige;
-        if(raceLength == null)
-            throw new IllegalArgumentException("Race length must not be null");
-        this.raceLength = raceLength;
     }
 
-    // Changes the race length rule for future races; past results store their own lap counts
-    void changeRaceLength(RaceLength newRaceLength){
-        if(newRaceLength == null)
-            throw new IllegalArgumentException("Race length must not be null");
-        raceLength = newRaceLength;
+    // lastSeason is the old name's final season, or null to replace it outright (setup)
+    void rename(String newName, Integer lastSeason){
+        name.rename(newName, lastSeason);
+    }
+
+    void restoreEarlierNames(List<EarlierName> earlier){
+        name.restore(earlier);
     }
 
     public long getID(){
         return ID;
     }
+    // The current name
     public String getName(){
-        return name;
+        return name.current();
+    }
+    // The name the pyramid used in a season
+    public String getName(int season){
+        return name.in(season);
+    }
+    public List<EarlierName> getEarlierNames(){
+        return name.earlier();
     }
     public double getPrestige(){
         return prestige;
     }
-    public RaceLength getRaceLength(){
-        return raceLength;
-    }
 
     @Override
     public String toString(){
-        return name + " (ID: " + ID + ", Prestige: " + prestige + ", Race length: " + raceLength + ")";
+        return getName() + " (ID: " + ID + ", Prestige: " + prestige + ")";
     }
 
     @Override

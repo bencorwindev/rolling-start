@@ -9,8 +9,13 @@ public class ScoringSystem {
     private final int poleBonus;
     private final int fastestLapBonus;
     private final int fastestLapCutoff;
+    private final List<Integer> stagePoints;   // by position at each stage's end (before the finish); empty for none
 
     ScoringSystem(long id, String name, List<Integer> racePoints, int poleBonus, int fastestLapBonus, int fastestLapCutoff) {
+        this(id, name, racePoints, poleBonus, fastestLapBonus, fastestLapCutoff, List.of());
+    }
+
+    ScoringSystem(long id, String name, List<Integer> racePoints, int poleBonus, int fastestLapBonus, int fastestLapCutoff, List<Integer> stagePoints) {
         this.id = id;
         if(name == null || name.isEmpty()) {
             throw new IllegalArgumentException("Name cannot be null or empty");
@@ -46,6 +51,28 @@ public class ScoringSystem {
             throw new IllegalArgumentException("Fastest lap cutoff cannot be negative");
         }
         this.fastestLapCutoff = fastestLapCutoff;
+        if(stagePoints == null)
+            throw new IllegalArgumentException("Stage points must not be null");
+        for(int p = 0; p < stagePoints.size(); p++){
+            Integer points = stagePoints.get(p);
+            if(points == null)
+                throw new IllegalArgumentException("Stage points cannot contain null values");
+            if(points < 0)
+                throw new IllegalArgumentException("Stage points cannot be negative");
+            if(p > 0 && points > stagePoints.get(p - 1))
+                throw new IllegalArgumentException("Stage points must be in descending order");
+        }
+        this.stagePoints = List.copyOf(stagePoints);
+    }
+
+    public List<Integer> getStagePoints(){
+        return stagePoints;
+    }
+
+    public int stagePointsForPosition(int position){
+        if(position < 1)
+            throw new IllegalArgumentException("Position must be greater than 0");
+        return position > stagePoints.size() ? 0 : stagePoints.get(position - 1);
     }
 
     public int pointsForPosition(int position){

@@ -27,8 +27,8 @@ public class HallOfFameTest {
     @Test void weightsFollowPrestigeAndTier(){
         TestWorld w = new TestWorld();
         Series junior = w.addJunior();
-        Pyramid second = w.world.addPyramid("Second", 0.5, RaceLength.laps(10));
-        Series other = w.world.addSeries("Other", second.getID(), 1, 2, 3, 5, w.simple.getId());
+        Pyramid second = w.world.addPyramid("Second", 0.5);
+        Series other = w.world.addSeries("Other", second.getID(), 1, 2, 3, 5, w.simple.getId(), RaceLength.laps(10));
         assertEquals(1.0, HallOfFame.weight(w.world, w.formula.getId()), 1e-9);
         assertEquals(0.6, HallOfFame.weight(w.world, junior.getId()), 1e-9);
         assertEquals(0.5, HallOfFame.weight(w.world, other.getId()), 1e-9);

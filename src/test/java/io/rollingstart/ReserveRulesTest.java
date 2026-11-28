@@ -45,8 +45,8 @@ public class ReserveRulesTest {
     // A second pyramid ("Stock", prestige 0.5) with a tier-1 "Cup" series of three teams
     // (teams 3-5), one car each
     private static Series addStock(TestWorld w){
-        Pyramid stock = w.world.addPyramid("Stock", 0.5, RaceLength.laps(10));
-        Series cup = w.world.addSeries("Cup", stock.getID(), 1, 1, 3, 4, w.simple.getId());
+        Pyramid stock = w.world.addPyramid("Stock", 0.5);
+        Series cup = w.world.addSeries("Cup", stock.getID(), 1, 1, 3, 4, w.simple.getId(), RaceLength.laps(10));
         for(int i = 0; i < 3; i++){
             Organization owner = w.world.addOrganization("Stock Org " + i, ManagementStyle.NEUTRAL, 10_000_000);
             w.teams.add(w.world.addStartingTeam("Cup " + i, cup.getId(), owner.getId(), Nationality.USA, 1.3, TestWorld.NEUTRAL));

@@ -16,6 +16,10 @@ package io.rollingstart;
 // Reserve candidates are ranked by rating + reservePotentialWeight x potential +
 //   academyBonus; reserves are paid the larger of the reserve minimum or
 //   reserveAskShare of their ask.
+// Organization loyalty (1.1): a driver racing or in reserve at another of the
+//   organization's teams (this season or next) gets organizationBonus from the team
+//   (and in the reserve ranking) and organizationLoyalty in their own seat value;
+//   an academy member gets the academy bonus instead (the two don't stack).
 public record MarketRules(
         double teamValuationMin,
         double teamValuationMax,
@@ -31,14 +35,25 @@ public record MarketRules(
         double homeBonus,
         double salaryWeight,
         double reservePotentialWeight,
-        double reserveAskShare) {
+        double reserveAskShare,
+        double organizationBonus,
+        double organizationLoyalty) {
+
+    // Without organization loyalty
+    public MarketRules(double teamValuationMin, double teamValuationMax, double driverValuationMin, double driverValuationMax, double carFitBonus,
+                       double potentialWeight, double academyBonus, double barredChampionBonus, double tierScoreStep, double teamStrengthWeight,
+                       double academyLoyalty, double homeBonus, double salaryWeight, double reservePotentialWeight, double reserveAskShare){
+        this(teamValuationMin, teamValuationMax, driverValuationMin, driverValuationMax, carFitBonus, potentialWeight, academyBonus, barredChampionBonus,
+            tierScoreStep, teamStrengthWeight, academyLoyalty, homeBonus, salaryWeight, reservePotentialWeight, reserveAskShare, 0, 0);
+    }
 
     public MarketRules {
         if(teamValuationMin <= 0 || teamValuationMax < teamValuationMin)
             throw new IllegalArgumentException("Team valuation range must be positive with maximum at least minimum");
         if(driverValuationMin <= 0 || driverValuationMax < driverValuationMin)
             throw new IllegalArgumentException("Driver valuation range must be positive with maximum at least minimum");
-        for(double weight : new double[]{carFitBonus, potentialWeight, academyBonus, barredChampionBonus, teamStrengthWeight, academyLoyalty, homeBonus, salaryWeight, reservePotentialWeight})
+        for(double weight : new double[]{carFitBonus, potentialWeight, academyBonus, barredChampionBonus, teamStrengthWeight, academyLoyalty, homeBonus, salaryWeight,
+                reservePotentialWeight, organizationBonus, organizationLoyalty})
             if(!(weight >= 0))
                 throw new IllegalArgumentException("Weights must not be negative");
         if(!(tierScoreStep > 0 && tierScoreStep <= 1))
@@ -48,7 +63,7 @@ public record MarketRules(
     }
 
     public static MarketRules defaults(){
-        return new MarketRules(0.85, 1.15, 0.92, 1.08, 0.1, 0.5, 0.15, 0.1, 0.6, 0.5, 0.3, 0.1, 0.2, 0.5, 0.5);
+        return new MarketRules(0.85, 1.15, 0.92, 1.08, 0.1, 0.5, 0.25, 0.1, 0.6, 0.5, 0.4, 0.1, 0.2, 0.5, 0.5, 0.08, 0.15);   // 1.1: academy 0.25/0.4 (was 0.15/0.3), organization 0.08/0.15
     }
 
     public double tierScore(int tier){

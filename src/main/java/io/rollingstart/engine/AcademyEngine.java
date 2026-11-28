@@ -43,7 +43,7 @@ public final class AcademyEngine {
 
         List<Organization> recruiting = new ArrayList<>();
         for(Organization organization : world.organizations())
-            if(organization.isActive() && placesLeft(world, organization, upcoming) > 0)
+            if(world.runsAcademy(organization.getId()) && placesLeft(world, organization, upcoming) > 0)
                 recruiting.add(organization);
         List<Driver> eligible = world.drivers().stream().filter(d -> isEligible(world, d, upcoming)).toList();
         if(recruiting.isEmpty() || eligible.isEmpty())
@@ -128,7 +128,7 @@ public final class AcademyEngine {
         for(Team team : world.activeTeamsOf(organization.getId())){
             Series series = world.series(team.getSeriesId());
             best = Math.max(best, world.pyramid(series.getPyramidId()).getPrestige() * market.tierScore(series.getTier()));
-            seats += series.getCarsPerTeam();
+            seats += series.seatsPerTeam();
         }
         int members = world.academyMembers(organization.getId(), upcoming).size();
         int over = Math.max(0, members - (int) Math.floor(rules.sizeMultiple() * seats));

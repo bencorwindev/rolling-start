@@ -8,7 +8,8 @@ public enum ContractEndReason {
     DROPPED("Dropped"),
     PROMOTED("Promoted"),
     RETIRED("Retired"),
-    TEAM_FOLDED("Team folded");
+    TEAM_FOLDED("Team folded"),
+    SEAT_REMOVED("Seat removed");   // the series cut its cars per team
 
     private final String displayName;
 

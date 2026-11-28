@@ -20,10 +20,10 @@ public class StartingFieldTest {
     // The basic universe's structure without its drivers
     private static World structureOnly(){
         World world = new World(Rules.defaults(), YEAR);
-        Pyramid pyramid = world.addPyramid("World", 1.0, RaceLength.laps(10));
+        Pyramid pyramid = world.addPyramid("World", 1.0);
         ScoringSystem simple = world.addScoringSystem("Simple", java.util.List.of(10, 6, 4, 3, 2, 1), 0, 0, 0);
-        Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId());
-        Series junior = world.addSeries("Junior", pyramid.getID(), 2, 2, 3, 5, simple.getId());
+        Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId(), RaceLength.laps(10));
+        Series junior = world.addSeries("Junior", pyramid.getID(), 2, 2, 3, 5, simple.getId(), RaceLength.laps(10));
         world.addTrack("Lakeside", Nationality.CAN, TrackType.ROAD, 5000);
         for(int i = 0; i < 3; i++){
             Organization org = world.addOrganization("Org " + i, ManagementStyle.NEUTRAL, 10_000_000);

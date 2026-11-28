@@ -141,7 +141,7 @@ public class SeasonTest {
             assertThrows(IllegalStateException.class, () -> season.close(fullStandings()));
         }
         @Test void standingsForUnknownSeries(){
-            assertThrows(IllegalArgumentException.class, () -> season().finalStandings(9));
+            assertTrue(season().finalStandings(9).isEmpty());   // a series added later: no table, no error
         }
     }
 

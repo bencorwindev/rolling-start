@@ -1,10 +1,12 @@
 package io.rollingstart;
 
+import java.util.List;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 public class Team {
-    private final String name;
+    private final NameHistory name;
     private final long id;
     private final long seriesId;
     private final long organizationId;
@@ -16,10 +18,7 @@ public class Team {
     private TrackAdjustments trackAdjustments;
     
     Team(String name, long id, long seriesId, long organizationId, TeamStatus status, Nationality nationality, int firstSeason, int foldedSeason, double rating, TrackAdjustments trackAdjustments){
-        if(name != null && !name.isEmpty())
-            this.name = name;
-        else
-            throw new IllegalArgumentException("Name must not be empty");
+        this.name = new NameHistory(name);
         this.id = id;
         this.seriesId = seriesId;
         this.organizationId = organizationId;
@@ -78,7 +77,7 @@ public class Team {
     @Override 
 
     public String toString(){
-        return name + ", ID: " + id + ", Series ID: " + seriesId + ", Organization ID: " + organizationId + ", Status: " + status + ", Nationality: " + nationality + ", First Season: " + firstSeason + ", Folded Season: " + foldedSeason + ", Rating: " + rating;
+        return getName() + ", ID: " + id + ", Series ID: " + seriesId + ", Organization ID: " + organizationId + ", Status: " + status + ", Nationality: " + nationality + ", First Season: " + firstSeason + ", Folded Season: " + foldedSeason + ", Rating: " + rating;
     }
 
     @Override
@@ -94,8 +93,25 @@ public class Team {
     }
 
     //Accessor methods below
+    // The current name
     public String getName(){
-        return name;
+        return name.current();
+    }
+    // The name used in a season
+    public String getName(int season){
+        return name.in(season);
+    }
+    public List<EarlierName> getEarlierNames(){
+        return name.earlier();
+    }
+
+    // lastSeason is the old name's final season, or null to replace it outright (setup)
+    void rename(String newName, Integer lastSeason){
+        name.rename(newName, lastSeason);
+    }
+
+    void restoreEarlierNames(List<EarlierName> earlier){
+        name.restore(earlier);
     }
     public long getId(){
         return id;

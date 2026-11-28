@@ -23,7 +23,7 @@ final class RecordViews {
     private static final int TOP = 10;
 
     private static final class Tally {
-        int titles, wins, podiums, poles, fastestLaps, starts, points;
+        int titles, wins, podiums, poles, fastestLaps, starts, points, stageWins;
     }
 
     // seriesId null = every series
@@ -57,6 +57,8 @@ final class RecordViews {
                 if(classified && position >= 1 && position <= 3){ d.podiums++; t.podiums++; }
                 if(e.pole()){ d.poles++; t.poles++; }
                 if(e.fastestLap()){ d.fastestLaps++; t.fastestLaps++; }
+                d.stageWins += e.stageWins();
+                t.stageWins += e.stageWins();
                 d.points += e.points();
                 t.points += e.points();
             }
@@ -104,7 +106,7 @@ final class RecordViews {
                 if(table.isEmpty())
                     continue;
                 SeriesStandings standings = table.get();
-                drivers.computeIfAbsent(standings.driverChampion(), k -> new Tally()).titles++;
+                standings.driverChampions().forEach(champion -> drivers.computeIfAbsent(champion, k -> new Tally()).titles++);
                 teams.computeIfAbsent(standings.teamChampion(), k -> new Tally()).titles++;
             }
         }
@@ -115,6 +117,8 @@ final class RecordViews {
         driverBoards.add(board(world, drivers, "Podiums", t -> t.podiums, true));
         driverBoards.add(board(world, drivers, "Poles", t -> t.poles, true));
         driverBoards.add(board(world, drivers, "Fastest laps", t -> t.fastestLaps, true));
+        if(drivers.values().stream().anyMatch(t -> t.stageWins > 0))
+            driverBoards.add(board(world, drivers, "Stage wins", t -> t.stageWins, true));
         driverBoards.add(board(world, drivers, "Starts", t -> t.starts, true));
         driverBoards.add(board(world, drivers, "Points", t -> t.points, true));
         view.put("drivers", driverBoards);
@@ -130,7 +134,7 @@ final class RecordViews {
             singles.add(single(world, "Oldest winner", oldest.driverId(), world.driver(oldest.driverId()).ageAtThisTime(oldestRace.getSeason()) + " years old", oldestRace));
         }
         if(bestStreak > 1)
-            singles.add(single(world, "Longest winning streak", streakDriver, bestStreak + " in a row in the " + world.series(streakSeries).getName(), streakEnd));
+            singles.add(single(world, "Longest winning streak", streakDriver, bestStreak + " in a row in the " + world.series(streakSeries).getName(streakEnd.getSeason()), streakEnd));
         String mostKey = null;
         for(Map.Entry<String, Integer> e : seasonWins.entrySet())
             if(mostKey == null || e.getValue() > seasonWins.get(mostKey) || (e.getValue().equals(seasonWins.get(mostKey)) && e.getKey().compareTo(mostKey) < 0))
@@ -140,7 +144,7 @@ final class RecordViews {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("label", "Most wins in a season");
             row.put("driver", BrowseViews.driverLink(world, Long.parseLong(parts[2])));
-            row.put("detail", seasonWins.get(mostKey) + " wins, " + world.series(Long.parseLong(parts[1])).getName() + " " + parts[0]);
+            row.put("detail", seasonWins.get(mostKey) + " wins, " + world.series(Long.parseLong(parts[1])).getName(Integer.parseInt(parts[0])) + " " + parts[0]);
             singles.add(row);
         }
         view.put("singles", singles);
@@ -178,7 +182,7 @@ final class RecordViews {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("label", label);
         row.put("driver", BrowseViews.driverLink(world, driver.getId()));
-        row.put("detail", detail + " · " + world.series(race.getSeriesId()).getName() + " " + race.getSeason() + ", round " + race.getRound() + " at " + world.track(race.getTrackId()).getName());
+        row.put("detail", detail + " · " + world.series(race.getSeriesId()).getName(race.getSeason()) + " " + race.getSeason() + ", round " + race.getRound() + " at " + world.track(race.getTrackId()).getName());
         return row;
     }
 }

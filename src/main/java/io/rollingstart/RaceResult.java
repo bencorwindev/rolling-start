@@ -23,9 +23,14 @@ public class RaceResult {
     private final long trackId;
     private final long scoringSystemId;
     private final int totalLaps;
+    private final List<Integer> stageEndLaps;   // the lap each stage before the finish ends on; empty without stages
     private final List<RaceEntry> entries;
 
     RaceResult(long id, int season, int round, long seriesId, long trackId, long scoringSystemId, int totalLaps, List<RaceEntry> entries){
+        this(id, season, round, seriesId, trackId, scoringSystemId, totalLaps, List.of(), entries);
+    }
+
+    RaceResult(long id, int season, int round, long seriesId, long trackId, long scoringSystemId, int totalLaps, List<Integer> stageEndLaps, List<RaceEntry> entries){
         this.id = id;
         this.season = season;
         if(round < 1)
@@ -37,18 +42,45 @@ public class RaceResult {
         if(totalLaps < 1)
             throw new IllegalArgumentException("Total laps must be at least 1");
         this.totalLaps = totalLaps;
+        if(stageEndLaps == null || stageEndLaps.stream().anyMatch(java.util.Objects::isNull))
+            throw new IllegalArgumentException("Stage ends must not be null");
+        int previous = 0;
+        for(int end : stageEndLaps){
+            if(end <= previous || end >= totalLaps)
+                throw new IllegalArgumentException("Stages must end on rising laps before the finish");
+            previous = end;
+        }
+        this.stageEndLaps = List.copyOf(stageEndLaps);
         if(entries == null || entries.isEmpty())
             throw new IllegalArgumentException("Entries must not be empty");
         for(RaceEntry entry : entries)
             if(entry == null)
                 throw new IllegalArgumentException("Entries cannot contain null values");
         this.entries = List.copyOf(entries);
+        checkCrews();
         checkDrivers();
         checkListingOrder();
         checkPositions();
         checkGrid();
         checkFastestLap();
         checkLapsAndTimes();
+        for(RaceEntry entry : this.entries)
+            if(entry.status() != FinishStatus.DNQ && entry.stageRolls().size() != this.stageEndLaps.size())
+                throw new IllegalArgumentException("Every starter needs a result for each of the " + this.stageEndLaps.size() + " stages");
+    }
+
+    public List<Integer> getStageEndLaps(){
+        return stageEndLaps;
+    }
+
+    // Who led at the end of each stage before the finish
+    public List<Optional<RaceEntry>> stageWinners(){
+        List<Optional<RaceEntry>> winners = new ArrayList<>();
+        for(int k = 0; k < stageEndLaps.size(); k++){
+            int stage = k;
+            winners.add(entries.stream().filter(e -> e.stagePositions().size() > stage && e.stagePositions().get(stage) == 1).findFirst());
+        }
+        return winners;
     }
 
     private void checkDrivers(){
@@ -73,9 +105,48 @@ public class RaceResult {
     }
 
     // Positioned entries come first (guaranteed by status order) and run 1 to N
+    // Shared cars: a car's crew is listed together and shares every race fact
+    private void checkCrews(){
+        Set<String> seen = new HashSet<>();
+        for(int i = 0; i < entries.size(); i++){
+            RaceEntry entry = entries.get(i);
+            if(entry.car() == 0)
+                continue;
+            boolean continues = i > 0 && entry.sameCar(entries.get(i - 1));
+            if(!continues && !seen.add(entry.teamId() + ":" + entry.car()))
+                throw new IllegalArgumentException("A car's crew must be listed together");
+            if(continues && !sameRace(entry, entries.get(i - 1)))
+                throw new IllegalArgumentException("A car's crew shares its result");
+        }
+    }
+
+    private static boolean sameRace(RaceEntry a, RaceEntry b){
+        return a.qualifyingRoll() == b.qualifyingRoll() && a.qualifyingScore() == b.qualifyingScore() && a.gridPosition().equals(b.gridPosition())
+            && a.raceRoll().equals(b.raceRoll()) && a.gridBonusPercent().equals(b.gridBonusPercent()) && a.raceScore().equals(b.raceScore())
+            && a.lapsCompleted().equals(b.lapsCompleted()) && a.raceTimeMillis().equals(b.raceTimeMillis()) && a.status() == b.status()
+            && a.position().equals(b.position()) && a.points() == b.points() && a.pole() == b.pole() && a.fastestLap() == b.fastestLap()
+            && a.stageRolls().equals(b.stageRolls()) && a.stagePositions().equals(b.stagePositions()) && a.stagePoints() == b.stagePoints();
+    }
+
+    // One entry per car (the first of each crew), in listing order
+    public List<RaceEntry> carLeads(){
+        List<RaceEntry> leads = new ArrayList<>();
+        for(int i = 0; i < entries.size(); i++)
+            if(i == 0 || !entries.get(i).sameCar(entries.get(i - 1)))
+                leads.add(entries.get(i));
+        return leads;
+    }
+
+    // Everyone in the entry's car (just the entry without shared cars)
+    public List<RaceEntry> crewOf(RaceEntry entry){
+        if(entry.car() == 0)
+            return List.of(entry);
+        return entries.stream().filter(e -> e == entry || e.sameCar(entry)).toList();
+    }
+
     private void checkPositions(){
         int expected = 1;
-        for(RaceEntry entry : entries){
+        for(RaceEntry entry : carLeads()){
             if(entry.position().isPresent()){
                 if(entry.position().getAsInt() != expected)
                     throw new IllegalArgumentException("Race positions must run from 1 without gaps or repeats");
@@ -87,7 +158,7 @@ public class RaceResult {
     // Grid positions of everyone who qualified run 1 to M once each, in qualifying score order
     private void checkGrid(){
         List<RaceEntry> qualified = new ArrayList<>();
-        for(RaceEntry entry : entries)
+        for(RaceEntry entry : carLeads())
             if(entry.gridPosition().isPresent())
                 qualified.add(entry);
         qualified.sort((a, b) -> Integer.compare(a.gridPosition().getAsInt(), b.gridPosition().getAsInt()));
@@ -101,7 +172,7 @@ public class RaceResult {
 
     private void checkFastestLap(){
         int holders = 0;
-        for(RaceEntry entry : entries)
+        for(RaceEntry entry : carLeads())
             if(entry.fastestLap())
                 holders++;
         if(holders > 1)

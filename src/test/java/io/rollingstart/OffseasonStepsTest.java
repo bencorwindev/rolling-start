@@ -67,7 +67,7 @@ public class OffseasonStepsTest {
             assertThrows(IllegalStateException.class, () -> w.world.addTrack("Harbour", Nationality.MCO, TrackType.STREET, 3300));
             w.toStep(4);
             w.world.addTrack("Harbour", Nationality.MCO, TrackType.STREET, 3300);
-            w.world.addPyramid("Second", 0.6, RaceLength.laps(20));
+            w.world.addPyramid("Second", 0.6);
             w.world.addOrganization("Newcomers", ManagementStyle.NEUTRAL, 1_000_000);
             w.toStep(5);
             Exception e = assertThrows(IllegalStateException.class, () -> w.world.addOrganization("Late", ManagementStyle.NEUTRAL, 0));
@@ -108,7 +108,7 @@ public class OffseasonStepsTest {
         @Test void everySeriesNeedsOne(){
             TestWorld w = offseason();
             w.toStep(4);
-            Series junior = w.world.addSeries("Junior", w.pyramid.getID(), 2, 2, 3, 5, w.simple.getId());
+            Series junior = w.world.addSeries("Junior", w.pyramid.getID(), 2, 2, 3, 5, w.simple.getId(), RaceLength.laps(10));
             w.plan();
             for(int i = 0; i < 3; i++)
                 w.world.addRequiredTeam("Junior " + i, junior.getId(), w.o(i), Nationality.GBR, 1.0, TestWorld.NEUTRAL);

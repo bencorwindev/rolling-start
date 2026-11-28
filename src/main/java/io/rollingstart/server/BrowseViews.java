@@ -101,7 +101,7 @@ final class BrowseViews {
         view.put("inducted", driver.getStatus() == DriverStatus.RETIRED && hof >= world.getRules().hallOfFame().threshold());
         CareerStats stats = world.careerStats(driverId);
         view.put("stats", Map.of("starts", stats.starts(), "wins", stats.wins(), "podiums", stats.podiums(), "poles", stats.poles(),
-            "fastestLaps", stats.fastestLaps(), "points", stats.points(), "titles", stats.championships()));
+            "fastestLaps", stats.fastestLaps(), "points", stats.points(), "titles", stats.championships(), "stageWins", stats.stageWins()));
 
         // One row per season and series raced, with the team(s) raced for
         List<Map<String, Object>> seasons = new ArrayList<>();
@@ -122,9 +122,9 @@ final class BrowseViews {
                     continue;
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("year", season.getYear());
-                row.put("series", world.series(seriesId).getName());
+                row.put("series", world.series(seriesId).getName(season.getYear()));
                 row.put("seriesId", seriesId);
-                row.put("teams", teams.stream().map(t -> teamLink(world, t)).toList());
+                row.put("teams", teams.stream().map(t -> teamLink(world, t, season.getYear())).toList());
                 row.put("races", starts);
                 row.put("wins", wins);
                 row.put("points", points);
@@ -139,13 +139,13 @@ final class BrowseViews {
         for(SeatContract c : world.contractsOfDriver(driverId)){
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("type", c.getType() == ContractType.RACE ? "Race" : "Reserve");
-            row.put("team", teamLink(world, c.getTeamId()));
+            row.put("team", teamLink(world, c.getTeamId(), c.getStartSeason()));
             row.put("from", c.getStartSeason() + (c.getStartRound() > 1 ? " (round " + c.getStartRound() + ")" : ""));
             row.put("to", c.isTerminated() ? c.getTerminatedSeason() + " (" + c.getEndReason().get().getDisplayName().toLowerCase(Locale.ROOT) + ")" : String.valueOf(c.getEndSeason()));
             row.put("salary", c.getSalaries().get(0));
             row.put("payDriver", c.isPayDriver());
             row.put("releaseClause", c.hasReleaseClause());
-            row.put("subsidizedBy", c.getSubsidy().map(s -> world.organization(s.organizationId()).getName()).orElse(null));
+            row.put("subsidizedBy", c.getSubsidy().map(s -> world.organization(s.organizationId()).getName(c.getStartSeason())).orElse(null));
             contracts.add(row);
         }
         view.put("contracts", contracts);
@@ -197,6 +197,7 @@ final class BrowseViews {
         view.put("pyramid", world.pyramid(series.getPyramidId()).getName());
         view.put("tier", series.getTier());
         view.put("organization", orgLink(world, team.getOrganizationId()));
+        view.put("formerNames", formerNames(team.getEarlierNames(), team.getFirstSeason()));
         view.put("firstSeason", team.getFirstSeason());
         view.put("folded", team.getStatus() == TeamStatus.ACTIVE ? null : team.getFoldedSeason());
         view.put("drivers", world.raceDriversOf(teamId, year, round).stream().map(d -> driverLink(world, d)).toList());
@@ -223,6 +224,7 @@ final class BrowseViews {
             Optional<SeriesStandings> table = season.finalStandings(series.getId());
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("year", season.getYear());
+            row.put("name", team.getName(season.getYear()));
             row.put("position", table.isPresent() && table.get().teamPosition(teamId) > 0 ? table.get().teamPosition(teamId) : null);
             row.put("points", points);
             row.put("wins", wins);
@@ -244,6 +246,7 @@ final class BrowseViews {
         view.put("id", org.getId());
         view.put("name", org.getName());
         view.put("active", org.isActive());
+        view.put("formerNames", formerNames(org.getEarlierNames(), org.getFoundedSeason()));
         view.put("founded", org.getFoundedSeason());
         view.put("inactiveSince", org.isActive() ? null : org.getInactiveSeason());
         view.put("style", org.getManagementStyle().getDisplayName());
@@ -264,7 +267,7 @@ final class BrowseViews {
             List<Map<String, Object>> lines = new ArrayList<>();
             for(TeamFinances t : record.teams()){
                 Map<String, Object> line = new LinkedHashMap<>();
-                line.put("team", teamLink(world, t.teamId()));
+                line.put("team", teamLink(world, t.teamId(), record.season()));
                 line.put("tierIncome", t.tierIncome());
                 line.put("prizeMoney", t.prizeMoney());
                 line.put("sponsorship", t.guaranteedSponsorship() + t.payDriverSponsorship() + t.resultsSponsorship() + t.randomSponsorship());
@@ -323,12 +326,13 @@ final class BrowseViews {
                     continue;
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("seriesId", series.getId());
-                row.put("series", series.getName());
+                row.put("series", series.getName(season.getYear()));
                 row.put("pyramidId", series.getPyramidId());
                 row.put("tier", series.getTier());
                 row.put("driver", driverLink(world, table.get().driverChampion()));
+                row.put("coChampions", table.get().driverChampions().stream().skip(1).map(c -> driverLink(world, c)).toList());
                 row.put("driverPoints", table.get().drivers().get(0).points());
-                row.put("team", teamLink(world, table.get().teamChampion()));
+                row.put("team", teamLink(world, table.get().teamChampion(), season.getYear()));
                 row.put("teamPoints", table.get().teams().get(0).points());
                 champions.add(row);
             }
@@ -353,12 +357,18 @@ final class BrowseViews {
         List<Map<String, Object>> teams = new ArrayList<>();
         position = 1;
         for(Standing s : table.teams()){
-            Map<String, Object> row = new LinkedHashMap<>(teamLink(world, s.id()));
+            Map<String, Object> row = new LinkedHashMap<>(teamLink(world, s.id(), year));
             row.put("position", position++);
             row.put("points", s.points());
             teams.add(row);
         }
-        return Map.of("series", world.series(seriesId).getName(), "year", year, "drivers", drivers, "teams", teams);
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("series", world.series(seriesId).getName(year));
+        view.put("year", year);
+        view.put("drivers", drivers);
+        view.put("teams", teams);
+        view.put("playoffs", GameServer.playoffInfo(world, year, seriesId, drivers));
+        return view;
     }
 
     // ---------------------------------------------------------------- hall of fame
@@ -404,6 +414,24 @@ final class BrowseViews {
         link.put("name", t.getName());
         link.put("nationality", t.getNationality().name());
         return link;
+    }
+
+    // A link showing the name the team used in that season
+    static Map<String, Object> teamLink(World world, long teamId, int season){
+        Map<String, Object> link = teamLink(world, teamId);
+        link.put("name", world.team(teamId).getName(season));
+        return link;
+    }
+
+    // Earlier names with the seasons each was used, oldest first
+    static List<Map<String, Object>> formerNames(List<io.rollingstart.EarlierName> earlier, int firstSeason){
+        List<Map<String, Object>> rows = new ArrayList<>();
+        int from = firstSeason;
+        for(io.rollingstart.EarlierName e : earlier){
+            rows.add(Map.of("name", e.name(), "from", from, "to", e.lastSeason()));
+            from = e.lastSeason() + 1;
+        }
+        return rows;
     }
 
     static Map<String, Object> orgLink(World world, long organizationId){

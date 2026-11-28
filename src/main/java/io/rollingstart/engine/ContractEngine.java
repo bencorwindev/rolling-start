@@ -197,8 +197,7 @@ public final class ContractEngine {
         for(long seriesId : season.getCalendars().keySet()){
             if(world.series(seriesId).isTopTier())
                 continue;
-            SeriesStandings standings = season.finalStandings(seriesId).get();
-            int position = standings.driverPosition(driverId);
+            int position = world.resultPosition(driverId, season.getYear(), seriesId);   // regular season for a series with playoffs
             if(position > 0 && position <= topPlaces)
                 return true;
         }
@@ -231,7 +230,7 @@ public final class ContractEngine {
 
     private static boolean hasRoom(World world, Team team, ContractType type, int upcoming){
         return type == ContractType.RACE
-            ? world.raceDriversOf(team.getId(), upcoming, 1).size() < world.series(team.getSeriesId()).getCarsPerTeam()
+            ? world.raceDriversOf(team.getId(), upcoming, 1).size() < world.series(team.getSeriesId()).seatsPerTeam()
             : world.reservesOf(team.getId(), upcoming, 1).size() < world.getRules().career().maxReservesPerTeam();
     }
 

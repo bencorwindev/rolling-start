@@ -29,11 +29,11 @@ public final class QuickStart {
 
     public static World create(Rules rules, int firstYear, DiceRoller dice, NameGenerator names){
         World world = new World(rules, firstYear);
-        Pyramid pyramid = world.addPyramid("Open Wheel", 1.0, RaceLength.distanceKm(250));
+        Pyramid pyramid = world.addPyramid("Open Wheel", 1.0);
         ScoringSystem points = world.addScoringSystem("Standard", List.of(20, 15, 12, 10, 8, 6, 4, 3, 2, 1), 1, 1, 10);
-        Series premier = world.addSeries("Premier Series", pyramid.getID(), 1, 2, 8, 12, points.getId());
-        Series second = world.addSeries("Challenger Series", pyramid.getID(), 2, 2, 8, 12, points.getId());
-        Series third = world.addSeries("Academy Series", pyramid.getID(), 3, 2, 8, 12, points.getId());
+        Series premier = world.addSeries("Premier Series", pyramid.getID(), 1, 2, 8, 12, points.getId(), RaceLength.distanceKm(250));
+        Series second = world.addSeries("Challenger Series", pyramid.getID(), 2, 2, 8, 12, points.getId(), RaceLength.distanceKm(250));
+        Series third = world.addSeries("Academy Series", pyramid.getID(), 3, 2, 8, 12, points.getId(), RaceLength.distanceKm(250));
         world.changeSeriesAbbreviation(premier.getId(), "PS");
         world.changeSeriesAbbreviation(second.getId(), "CS");
         world.changeSeriesAbbreviation(third.getId(), "AS");

@@ -134,9 +134,9 @@ public class TeamGeneratorTest {
         }
         @Test void startingTeamsAreRolledDuringSetup(){
             World world = new World(Rules.defaults(), YEAR);
-            Pyramid pyramid = world.addPyramid("World", 1.0, RaceLength.laps(10));
+            Pyramid pyramid = world.addPyramid("World", 1.0);
             ScoringSystem simple = world.addScoringSystem("Simple", List.of(10, 6, 4), 0, 0, 0);
-            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 3, simple.getId());
+            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 3, simple.getId(), RaceLength.laps(10));
             TeamGenerator generator = new TeamGenerator(new RandomDiceRoller(new Random(5)));
             Team first = generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Alpha", Nationality.GBR, "Alpha Group"));
             assertTrue(first.getRating() >= 0.5 && first.getRating() <= 2.5);
@@ -149,9 +149,9 @@ public class TeamGeneratorTest {
         }
         @Test void removingAStartingTeamRenumbersTheRest(){
             World world = new World(Rules.defaults(), YEAR);
-            Pyramid pyramid = world.addPyramid("World", 1.0, RaceLength.laps(10));
+            Pyramid pyramid = world.addPyramid("World", 1.0);
             ScoringSystem simple = world.addScoringSystem("Simple", List.of(10, 6, 4), 0, 0, 0);
-            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId());
+            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId(), RaceLength.laps(10));
             TeamGenerator generator = new TeamGenerator(new RandomDiceRoller(new Random(6)));
             Team alpha = generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Alpha", Nationality.GBR, "Alpha Group"));
             generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Typo", Nationality.ITA, "Typo Group"));
@@ -171,12 +171,12 @@ public class TeamGeneratorTest {
         // Formula (tier 1) over Feeder A and Feeder B (both tier 2) over Junior (tier 3)
         @Test void removingASeriesTakesItsTeamsAndKeepsTheLadder(){
             World world = new World(Rules.defaults(), YEAR);
-            Pyramid pyramid = world.addPyramid("World", 1.0, RaceLength.laps(10));
+            Pyramid pyramid = world.addPyramid("World", 1.0);
             ScoringSystem simple = world.addScoringSystem("Simple", List.of(10, 6, 4), 0, 0, 0);
-            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId());
-            Series feederA = world.addSeries("Feeder A", pyramid.getID(), 2, 2, 3, 5, simple.getId());
-            world.addSeries("Feeder B", pyramid.getID(), 2, 2, 3, 5, simple.getId());
-            world.addSeries("Junior", pyramid.getID(), 3, 2, 3, 5, simple.getId());
+            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId(), RaceLength.laps(10));
+            Series feederA = world.addSeries("Feeder A", pyramid.getID(), 2, 2, 3, 5, simple.getId(), RaceLength.laps(10));
+            world.addSeries("Feeder B", pyramid.getID(), 2, 2, 3, 5, simple.getId(), RaceLength.laps(10));
+            world.addSeries("Junior", pyramid.getID(), 3, 2, 3, 5, simple.getId(), RaceLength.laps(10));
             TeamGenerator generator = new TeamGenerator(new RandomDiceRoller(new Random(7)));
             Team big = generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Big", Nationality.GBR, "Big Group"));
             generator.foundStartingTeam(world, feederA.getId(), TeamDetails.existing("Big Feeder", Nationality.GBR, big.getOrganizationId()));

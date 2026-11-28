@@ -80,13 +80,14 @@ public class RaceSimulatorTest {
         }
         @Test void lapsAndTimes(){
             RaceResult result = race(dice());
-            assertEquals(9, result.entryFor(4).get().lapsCompleted().getAsInt());       // classified DNF: laps 8-9, rolled 2
+            assertEquals(46, result.entryFor(4).get().lapsCompleted().getAsInt());      // classified DNF: laps 45-59, rolled 2
             assertEquals(0, result.entryFor(2).get().lapsCompleted().getAsInt());
-            assertEquals(10, result.entryFor(3).get().lapsCompleted().getAsInt());
+            assertEquals(60, result.entryFor(3).get().lapsCompleted().getAsInt());
             long leader = result.entryFor(1).get().raceTimeMillis().getAsLong();
-            assertEquals(857_143, leader);                                              // 10 laps of 5 km at 210 km/h
-            long second = result.entryFor(5).get().raceTimeMillis().getAsLong();
-            assertTrue(second - leader > 24_000 && second - leader < 24_400, "gap " + (second - leader));
+            assertEquals(5_142_857, leader);                                            // 60 laps of 5 km at 210 km/h
+            // About 145 s behind over 60 laps of 85.7 s: a lap down
+            assertEquals(1, result.lapsDown(result.entryFor(5).get()));
+            assertEquals(59, result.entryFor(5).get().lapsCompleted().getAsInt());
         }
     }
 
@@ -105,7 +106,7 @@ public class RaceSimulatorTest {
     @Nested class Timing {
         @Test void farBackFinishersAreLapped(){
             TestWorld w = new TestWorld();
-            w.world.changeRaceLength(w.pyramid.getID(), RaceLength.laps(60));
+            w.world.changeRaceLength(w.formula.getId(), RaceLength.laps(60));
             ready(w, 1);
             FixedDiceRoller dice = new FixedDiceRoller().rolls(50, 50, 50, 50, 50, 50, 100, 50, 50, 50, 50, 11).fractions(halves(11));
             RaceResult result = new RaceSimulator(dice).runRace(w.world, w.formula.getId());
@@ -121,7 +122,7 @@ public class RaceSimulatorTest {
                 if(result.winner().isEmpty() || result.winner().get().status() != FinishStatus.FINISHED)
                     continue;
                 long leader = result.winner().get().raceTimeMillis().getAsLong();
-                assertTrue(leader >= 857_142 * 0.98 && leader <= 857_143 * 1.02, "leader " + leader);
+                assertTrue(leader >= 5_142_857 * 0.98 && leader <= 5_142_857 * 1.02, "leader " + leader);
             }
         }
     }
@@ -170,7 +171,7 @@ public class RaceSimulatorTest {
         }
         @Test void martinsvilleRace(){
             TestWorld w = new TestWorld();
-            w.world.changeRaceLength(w.pyramid.getID(), RaceLength.distanceKm(300));
+            w.world.changeRaceLength(w.formula.getId(), RaceLength.distanceKm(300));
             Track martinsville = w.world.addTrack("Short Track", Nationality.USA, TrackType.OVAL, 847);
             w.signFullGrid();
             w.numberCars();

@@ -18,6 +18,7 @@ import io.rollingstart.World;
 import io.rollingstart.engine.OffseasonRunner;
 import io.rollingstart.engine.TeamGenerator.TeamDetails;
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
@@ -159,6 +160,7 @@ public final class GameServer {
                 json(exchange, 404, Map.of("error", "Not found"));
             }
             catch(RuntimeException e){
+                e.printStackTrace();   // unexpected: show the details in the terminal
                 json(exchange, 500, Map.of("error", "Something went wrong: " + e));
             }
         }
@@ -230,10 +232,10 @@ public final class GameServer {
                 else
                     game.autosave();
                 return state();
-            case "/offseason/suggested-calendars": return calendarsView(OffseasonRunner.suggestedCalendars(game.requireWorld()));
+            case "/offseason/suggested-calendars": return calendarsView(OffseasonRunner.suggestedCalendars(game.requireWorld()), OffseasonRunner.suggestedRaceLengths(game.requireWorld()));
             case "/offseason/calendars":
                 requirePost(post);
-                game.runner().confirmCalendars(game.requireWorld(), calendars(body));
+                game.runner().confirmCalendars(game.requireWorld(), calendars(body), raceLengths(body));
                 game.autosave();
                 return state();
             case "/tracks": return tracks();
@@ -264,8 +266,7 @@ public final class GameServer {
             case "/universe/pyramid":
                 requirePost(post);
                 requireStructureOpen();
-                game.requireWorld().addPyramid(string(body, "name"), number(body, "prestige"),
-                    new io.rollingstart.RaceLength(io.rollingstart.RaceLength.Kind.valueOf(string(body, "lengthKind")), (int) Math.round(number(body, "lengthValue"))));
+                game.requireWorld().addPyramid(string(body, "name"), number(body, "prestige"));
                 game.autosave();
                 return universe();
             case "/universe/scoring":
@@ -273,16 +274,93 @@ public final class GameServer {
                 requireStructureOpen();
                 List<Integer> points = new ArrayList<>();
                 body.getAsJsonArray("points").forEach(p -> points.add(p.getAsInt()));
-                game.requireWorld().addScoringSystem(string(body, "name"), points, (int) number(body, "pole"), (int) number(body, "fastestLap"), (int) number(body, "fastestLapCutoff"));
+                World scoringWorld = game.requireWorld();
+                List<Long> switching = new ArrayList<>();
+                if(body.has("seriesIds"))
+                    body.getAsJsonArray("seriesIds").forEach(id -> switching.add(id.getAsLong()));
+                for(long id : switching)
+                    scoringWorld.series(id);   // every series exists before anything is added
+                List<Integer> stagePoints = new ArrayList<>();
+                if(body.has("stagePoints"))
+                    body.getAsJsonArray("stagePoints").forEach(p -> stagePoints.add(p.getAsInt()));
+                long added = scoringWorld.addScoringSystem(string(body, "name"), points, (int) number(body, "pole"), (int) number(body, "fastestLap"), (int) number(body, "fastestLapCutoff"), stagePoints).getId();
+                for(long id : switching)
+                    scoringWorld.changeScoringSystem(id, added);
                 game.autosave();
                 return universe();
-            case "/universe/series":
+            case "/universe/series": {
                 requirePost(post);
                 requireStructureOpen();
-                game.requireWorld().addSeries(string(body, "name"), (long) number(body, "pyramidId"), (int) number(body, "tier"), (int) number(body, "carsPerTeam"),
-                    (int) number(body, "minTeams"), (int) number(body, "maxTeams"), (long) number(body, "scoringSystemId"));
+                World seriesWorld = game.requireWorld();
+                Series addedSeries = seriesWorld.addSeries(string(body, "name"), (long) number(body, "pyramidId"), (int) number(body, "tier"), (int) number(body, "carsPerTeam"),
+                    (int) number(body, "minTeams"), (int) number(body, "maxTeams"), (long) number(body, "scoringSystemId"), raceLength(body));
+                if(body.has("stages") && (int) number(body, "stages") != 1)
+                    seriesWorld.changeStages(addedSeries.getId(), (int) number(body, "stages"));
+                if(body.has("playoffs") && !body.get("playoffs").isJsonNull())
+                    seriesWorld.changePlayoffs(addedSeries.getId(), playoffFormat(body));
                 game.autosave();
                 return universe();
+            }
+            case "/universe/class": {
+                requirePost(post);
+                requireStructureOpen();
+                World classWorld = game.requireWorld();
+                classWorld.addClass((long) number(body, "hostSeriesId"), body.has("hostClassName") && !body.get("hostClassName").isJsonNull() ? string(body, "hostClassName") : null,
+                    string(body, "className"), (int) number(body, "carsPerTeam"), (int) number(body, "minTeams"), (int) number(body, "maxTeams"), number(body, "paceOffsetPercent") / 100.0);
+                game.autosave();
+                return universe();
+            }
+            case "/universe/rename": {
+                requirePost(post);
+                World world = game.requireWorld();
+                long id = (long) number(body, "id");
+                String newName = string(body, "name");
+                switch(string(body, "kind")){
+                    case "pyramid" -> world.renamePyramid(id, newName);
+                    case "series" -> world.renameSeries(id, newName);
+                    case "team" -> world.renameTeam(id, newName);
+                    case "organization" -> world.renameOrganization(id, newName);
+                    case "class" -> world.renameClass(id, newName);
+                    default -> throw new IllegalArgumentException("Unknown kind of name");
+                }
+                game.autosave();
+                return universe();
+            }
+            case "/universe/edit-series": {
+                // Only what differs is changed: team limits first, then cars, scoring and race length
+                requirePost(post);
+                requireStructureOpen();
+                World world = game.requireWorld();
+                Series target = world.series((long) number(body, "seriesId"));
+                int min = (int) number(body, "minTeams"), max = (int) number(body, "maxTeams"), cars = (int) number(body, "carsPerTeam");
+                long scoringId = (long) number(body, "scoringSystemId");
+                io.rollingstart.RaceLength length = raceLength(body);
+                if(min != target.getMinTeams() || max != target.getMaxTeams())
+                    world.changeTeamLimits(target.getId(), min, max);
+                if(cars != target.getCarsPerTeam())
+                    world.changeCarsPerTeam(target.getId(), cars);
+                if(body.has("driversPerCar") && (int) number(body, "driversPerCar") != target.getDriversPerCar())
+                    world.changeDriversPerCar(target.getId(), (int) number(body, "driversPerCar"));
+                if(target.isClass()){   // a class follows its host for everything else
+                    if(body.has("paceOffsetPercent") && Math.abs(number(body, "paceOffsetPercent") / 100.0 - target.getPaceOffset()) > 1e-9)
+                        world.changePaceOffset(target.getId(), number(body, "paceOffsetPercent") / 100.0);
+                    game.autosave();
+                    return universe();
+                }
+                if(scoringId != target.getScoringSystemId())
+                    world.changeScoringSystem(target.getId(), scoringId);
+                if(!length.equals(target.getRaceLength()))
+                    world.changeRaceLength(target.getId(), length);
+                if(body.has("stages") && (int) number(body, "stages") != target.getStages())
+                    world.changeStages(target.getId(), (int) number(body, "stages"));
+                if(body.has("playoffs")){
+                    io.rollingstart.PlayoffFormat playoffs = body.get("playoffs").isJsonNull() ? null : playoffFormat(body);
+                    if(!java.util.Objects.equals(playoffs, target.getPlayoffs().orElse(null)))
+                        world.changePlayoffs(target.getId(), playoffs);
+                }
+                game.autosave();
+                return universe();
+            }
             case "/universe/track":
                 requirePost(post);
                 requireStructureOpen();
@@ -320,7 +398,7 @@ public final class GameServer {
                     throw new IllegalStateException("The career has already started");
                 if(setupWorld.drivers().isEmpty())
                     throw new IllegalStateException("Generate the drivers first");
-                setupWorld.setCalendars(calendars(body));
+                setupWorld.setCalendars(calendars(body), raceLengths(body));
                 new io.rollingstart.engine.CarNumberEngine(game.dice()).assign(setupWorld);
                 setupWorld.startSeason();
                 game.autosave();
@@ -332,6 +410,30 @@ public final class GameServer {
     }
 
     // Once a new career's drivers exist, its structure waits for the first offseason's additions
+    // "playoffs": { qualifiers, rounds: [{ races, advancing }], finalRaces, finalRule, winPoints, stageWinPoints, seedBonus }
+    private static io.rollingstart.PlayoffFormat playoffFormat(JsonObject body){
+        try{
+            io.rollingstart.PlayoffFormat format = new Gson().fromJson(body.get("playoffs"), io.rollingstart.PlayoffFormat.class);
+            if(format == null || format.finalRule() == null)
+                throw new IllegalArgumentException("The playoffs need a final rule");
+            return format;
+        }
+        catch(IllegalArgumentException e){
+            throw e;
+        }
+        catch(RuntimeException e){
+            for(Throwable cause = e.getCause(); cause != null; cause = cause.getCause())
+                if(cause instanceof IllegalArgumentException invalid)
+                    throw invalid;   // the format's own check, e.g. a round that doesn't cut the field
+            throw new IllegalArgumentException("The playoff format couldn't be read");
+        }
+    }
+
+    // lengthKind LAPS or DISTANCE; lengthValue in laps or metres
+    private static io.rollingstart.RaceLength raceLength(JsonObject body){
+        return new io.rollingstart.RaceLength(io.rollingstart.RaceLength.Kind.valueOf(string(body, "lengthKind")), (int) Math.round(number(body, "lengthValue")));
+    }
+
     private void requireStructureOpen(){
         World world = game.requireWorld();
         if(world.phase() == World.Phase.SETUP && !world.drivers().isEmpty())
@@ -369,6 +471,8 @@ public final class GameServer {
             row.put("tier", s.getTier());
             row.put("pyramidId", s.getPyramidId());
             row.put("pyramid", world.pyramid(s.getPyramidId()).getName());
+            row.put("hostSeriesId", s.getHostSeriesId().orElse(null));
+            row.put("className", s.getClassName().orElse(null));
             row.put("races", current.isPresent() && current.get().getCalendars().containsKey(s.getId()) ? current.get().raceCount(s.getId()) : 0);
             row.put("racesRun", current.isPresent() ? world.resultsFor(current.get().getYear(), s.getId()).size() : 0);
             series.add(row);
@@ -392,7 +496,7 @@ public final class GameServer {
             for(RankedStanding s : world.liveDriverStandings(seriesId))
                 drivers.add(driverRow(world, s.position(), s.id(), s.points(), seriesId, season.getYear()));
             for(RankedStanding s : world.liveTeamStandings(seriesId))
-                teams.add(teamRow(world, s.position(), s.id(), s.points()));
+                teams.add(teamRow(world, s.position(), s.id(), s.points(), season.getYear()));
         }
         else{
             Optional<SeriesStandings> table = season.finalStandings(seriesId);
@@ -402,10 +506,46 @@ public final class GameServer {
                     drivers.add(driverRow(world, position++, s.id(), s.points(), seriesId, season.getYear()));
                 position = 1;
                 for(Standing s : table.get().teams())
-                    teams.add(teamRow(world, position++, s.id(), s.points()));
+                    teams.add(teamRow(world, position++, s.id(), s.points(), season.getYear()));
             }
         }
-        return Map.of("series", series.getName(), "year", season.getYear(), "final", season.isClosed(), "drivers", drivers, "teams", teams);
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("series", series.getName(season.getYear()));
+        view.put("year", season.getYear());
+        view.put("final", season.isClosed());
+        view.put("drivers", drivers);
+        view.put("teams", teams);
+        view.put("playoffs", playoffInfo(world, season.getYear(), seriesId, drivers));
+        return view;
+    }
+
+    // Playoff marks for a table's driver rows (added in place), and where the playoffs stand; null without playoffs
+    static Map<String, Object> playoffInfo(World world, int year, long seriesId, List<Map<String, Object>> rows){
+        Season season = world.season(year);
+        Optional<io.rollingstart.PlayoffFormat> format = season.playoffsFor(seriesId);
+        if(format.isEmpty())
+            return null;
+        io.rollingstart.Playoffs.State state = world.playoffState(year, seriesId).get();
+        Map<String, Object> info = new LinkedHashMap<>();
+        int regular = season.raceCount(seriesId) - format.get().totalRaces();
+        info.put("started", state.started());
+        info.put("regularRacesLeft", Math.max(0, regular - world.resultsFor(year, seriesId).size()));
+        info.put("qualifiers", format.get().qualifiers());
+        info.put("round", state.currentRound());
+        info.put("rounds", format.get().rounds().size() + 1);
+        info.put("advancing", state.advancing());
+        info.put("complete", state.complete());
+        for(Map<String, Object> row : rows){
+            long id = ((Number) row.getOrDefault("id", -1L)).longValue();
+            io.rollingstart.Playoffs.Status status = state.status().get(id);
+            if(status != null){
+                row.put("playoff", status.name());
+                row.put("playoffPoints", state.playoffPoints().get(id));
+                if(state.eliminatedInRound().containsKey(id))
+                    row.put("outInRound", state.eliminatedInRound().get(id));
+            }
+        }
+        return info;
     }
 
     private Map<String, Object> driverRow(World world, int position, long driverId, int points, long seriesId, int year){
@@ -428,7 +568,7 @@ public final class GameServer {
         for(RaceResult result : world.resultsFor(year, seriesId))
             for(RaceEntry entry : result.getEntries())
                 if(entry.driverId() == driverId)
-                    team = world.team(entry.teamId()).getName();
+                    team = world.team(entry.teamId()).getName(year);
         return team;
     }
 
@@ -441,12 +581,12 @@ public final class GameServer {
         return team;
     }
 
-    private static Map<String, Object> teamRow(World world, int position, long teamId, int points){
+    private static Map<String, Object> teamRow(World world, int position, long teamId, int points, int year){
         Team team = world.team(teamId);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("position", position);
         row.put("id", teamId);
-        row.put("name", team.getName());
+        row.put("name", team.getName(year));
         row.put("nationality", team.getNationality().name());
         row.put("points", points);
         return row;
@@ -468,7 +608,7 @@ public final class GameServer {
                 if(lineup.get().getSeats().get(i).isPresent() && cars.get(i).isPresent())
                     numbers.put(lineup.get().getSeats().get(i).getAsLong(), cars.get(i).getAsInt());
         }
-        for(RaceEntry entry : result.getEntries()){
+        for(RaceEntry entry : result.carLeads()){   // one row per car; a shared car lists its crew
             Driver driver = world.driver(entry.driverId());
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("position", entry.position().isPresent() ? entry.position().getAsInt() : null);
@@ -478,18 +618,63 @@ public final class GameServer {
             row.put("name", driver.getName());
             row.put("code", driver.getCode());
             row.put("nationality", driver.getNationality().name());
-            row.put("team", world.team(entry.teamId()).getName());
+            row.put("team", world.team(entry.teamId()).getName(year));
             row.put("grid", entry.gridPosition().isPresent() ? entry.gridPosition().getAsInt() : null);
             row.put("status", entry.status().getDisplayName());
             row.put("laps", entry.lapsCompleted().isPresent() ? entry.lapsCompleted().getAsInt() : null);
             row.put("timeMillis", entry.raceTimeMillis().isPresent() ? entry.raceTimeMillis().getAsLong() : null);
             row.put("points", entry.points());
+            row.put("stagePoints", entry.stagePoints());
+            List<RaceEntry> crew = result.crewOf(entry);
+            if(crew.size() > 1)
+                row.put("crew", crew.stream().map(e -> BrowseViews.driverLink(world, e.driverId())).toList());
             row.put("pole", entry.pole());
             row.put("fastestLap", entry.fastestLap());
             entries.add(row);
         }
-        return Map.of("series", world.series(seriesId).getName(), "round", round, "track", track.getName(), "trackType", track.getTrackType().name(),
-            "country", track.getCountry().name(), "laps", result.getTotalLaps(), "entries", entries, "summary", summary(world, result));
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("series", world.series(seriesId).getName(year));
+        view.put("round", round);
+        view.put("track", track.getName());
+        view.put("trackType", track.getTrackType().name());
+        view.put("country", track.getCountry().name());
+        view.put("laps", result.getTotalLaps());
+        view.put("entries", entries);
+        view.put("summary", summary(world, result));
+        List<Series> group = world.classGroup(seriesId);
+        if(group.size() > 1){
+            // Every class's cars in one order: class by class (fastest first), each in its own order
+            List<Map<String, Object>> overall = new ArrayList<>();
+            int position = 1;
+            for(Series member : group){
+                Optional<RaceResult> classResult = world.resultOf(member.getId(), year, round);
+                if(classResult.isEmpty())
+                    continue;
+                for(RaceEntry entry : classResult.get().carLeads()){
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    List<RaceEntry> crew = classResult.get().crewOf(entry);
+                    if(crew.size() > 1)
+                        row.put("crew", crew.stream().map(e -> BrowseViews.driverLink(world, e.driverId())).toList());
+                    row.put("position", entry.position().isPresent() ? position++ : null);
+                    row.put("classPosition", entry.position().isPresent() ? entry.position().getAsInt() : null);
+                    row.put("className", member.getClassName().orElse(member.getName()));
+                    row.put("seriesId", member.getId());
+                    row.put("driverId", entry.driverId());
+                    row.put("name", world.driver(entry.driverId()).getName());
+                    row.put("code", world.driver(entry.driverId()).getCode());
+                    row.put("nationality", world.driver(entry.driverId()).getNationality().name());
+                    row.put("teamId", entry.teamId());
+                    row.put("team", world.team(entry.teamId()).getName(year));
+                    row.put("status", entry.status().getDisplayName());
+                    row.put("laps", entry.lapsCompleted().isPresent() ? entry.lapsCompleted().getAsInt() : null);
+                    row.put("timeMillis", entry.raceTimeMillis().isPresent() ? entry.raceTimeMillis().getAsLong() : null);
+                    overall.add(row);
+                }
+            }
+            view.put("overall", overall);
+            view.put("className", world.series(seriesId).getClassName().orElse(null));
+        }
+        return view;
     }
 
     // The race at a glance: winner, pole, fastest lap, the gap to second, lead-lap finishers,
@@ -542,6 +727,17 @@ public final class GameServer {
             if(e.status() == io.rollingstart.FinishStatus.DNF_CLASSIFIED || e.status() == io.rollingstart.FinishStatus.DNF_NOT_CLASSIFIED)
                 out.add(BrowseViews.driverLink(world, e.driverId()));
         summary.put("retirements", out);
+        List<Map<String, Object>> stages = new ArrayList<>();
+        List<Integer> ends = result.getStageEndLaps();
+        List<Optional<RaceEntry>> stageWinners = result.stageWinners();
+        for(int k = 0; k < ends.size(); k++){
+            Map<String, Object> stage = new LinkedHashMap<>();
+            stage.put("stage", k + 1);
+            stage.put("endLap", ends.get(k));
+            stageWinners.get(k).ifPresent(w -> stage.put("winner", BrowseViews.driverLink(world, w.driverId())));
+            stages.add(stage);
+        }
+        summary.put("stages", stages);
         return summary;
     }
 
@@ -560,17 +756,18 @@ public final class GameServer {
             Driver driver = world.driver(table.get().driverChampion());
             Team team = world.team(table.get().teamChampion());
             Map<String, Object> row = new LinkedHashMap<>();
+            row.put("coChampions", table.get().driverChampions().stream().skip(1).map(c -> world.driver(c).getName()).toList());
             row.put("year", season.getYear());
             row.put("seriesId", s.getId());
-            row.put("series", s.getName());
-            row.put("pyramid", world.pyramid(s.getPyramidId()).getName());
+            row.put("series", s.getName(season.getYear()));
+            row.put("pyramid", world.pyramid(s.getPyramidId()).getName(season.getYear()));
             row.put("driverId", driver.getId());
             row.put("teamId", team.getId());
             row.put("driver", driver.getName());
             row.put("driverCode", driver.getCode());
             row.put("driverNationality", driver.getNationality().name());
             row.put("driverPoints", table.get().drivers().get(0).points());
-            row.put("team", team.getName());
+            row.put("team", team.getName(season.getYear()));
             row.put("teamNationality", team.getNationality().name());
             row.put("teamPoints", table.get().teams().get(0).points());
             rows.add(row);
@@ -600,12 +797,40 @@ public final class GameServer {
         game.runner().nameTeam(world, planned, details);
     }
 
-    private Map<String, Object> calendarsView(Map<Long, List<Long>> calendars){
+    // Each series' tracks, with a parallel list of race lengths (null where the race uses the series' length)
+    private Map<String, Object> calendarsView(Map<Long, List<Long>> calendars, Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths){
         World world = game.requireWorld();
         List<Map<String, Object>> series = new ArrayList<>();
-        for(Series s : world.allSeries())
-            series.add(Map.of("id", s.getId(), "name", s.getName(), "tracks", calendars.getOrDefault(s.getId(), List.of())));
+        for(Series s : world.allSeries()){
+            List<Long> tracks = calendars.getOrDefault(s.getId(), List.of());
+            List<Map<String, Object>> lengths = new ArrayList<>();
+            for(int round = 1; round <= tracks.size(); round++){
+                io.rollingstart.RaceLength length = raceLengths.getOrDefault(s.getId(), Map.of()).get(round);
+                lengths.add(length == null ? null : Map.of("kind", length.kind().name(), "value", length.value()));
+            }
+            series.add(Map.of("id", s.getId(), "name", s.getName(), "tracks", tracks, "lengths", lengths));
+        }
         return Map.of("series", series);
+    }
+
+    // "lengths": series ID to a list parallel with its calendar, null for the series' own length
+    private static Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths(JsonObject body){
+        Map<Long, Map<Integer, io.rollingstart.RaceLength>> lengths = new LinkedHashMap<>();
+        JsonObject given = body.getAsJsonObject("lengths");
+        if(given == null)
+            return lengths;
+        for(String key : given.keySet()){
+            Map<Integer, io.rollingstart.RaceLength> rounds = new LinkedHashMap<>();
+            JsonArray list = given.getAsJsonArray(key);
+            for(int i = 0; i < list.size(); i++)
+                if(!list.get(i).isJsonNull()){
+                    JsonObject length = list.get(i).getAsJsonObject();
+                    rounds.put(i + 1, new io.rollingstart.RaceLength(io.rollingstart.RaceLength.Kind.valueOf(string(length, "kind")), (int) Math.round(number(length, "value"))));
+                }
+            if(!rounds.isEmpty())
+                lengths.put(Long.parseLong(key), rounds);
+        }
+        return lengths;
     }
 
     private static Map<Long, List<Long>> calendars(JsonObject body){
@@ -629,12 +854,12 @@ public final class GameServer {
         Map<String, Object> view = new LinkedHashMap<>();
         List<Map<String, Object>> pyramids = new ArrayList<>();
         for(io.rollingstart.Pyramid p : world.pyramids())
-            pyramids.add(Map.of("id", p.getID(), "name", p.getName(), "abbreviation", p.getAbbreviation(), "prestige", p.getPrestige(),
-                "lengthKind", p.getRaceLength().kind().name(), "lengthValue", p.getRaceLength().value()));
+            pyramids.add(Map.of("id", p.getID(), "name", p.getName(), "abbreviation", p.getAbbreviation(), "prestige", p.getPrestige()));
         view.put("pyramids", pyramids);
         List<Map<String, Object>> scoring = new ArrayList<>();
         for(io.rollingstart.ScoringSystem s : world.scoringSystems())
-            scoring.add(Map.of("id", s.getId(), "name", s.getName(), "points", s.getRacePoints(), "pole", s.getPoleBonus(), "fastestLap", s.getFastestLapBonus(), "fastestLapCutoff", s.getFastestLapCutoff()));
+            scoring.add(Map.of("id", s.getId(), "name", s.getName(), "points", s.getRacePoints(), "pole", s.getPoleBonus(), "fastestLap", s.getFastestLapBonus(),
+                "fastestLapCutoff", s.getFastestLapCutoff(), "stagePoints", s.getStagePoints()));
         view.put("scoringSystems", scoring);
         List<Map<String, Object>> series = new ArrayList<>();
         for(Series s : world.allSeries()){
@@ -648,6 +873,14 @@ public final class GameServer {
             row.put("minTeams", s.getMinTeams());
             row.put("maxTeams", s.getMaxTeams());
             row.put("scoringSystemId", s.getScoringSystemId());
+            row.put("lengthKind", s.getRaceLength().kind().name());
+            row.put("lengthValue", s.getRaceLength().value());
+            row.put("stages", s.getStages());
+            row.put("driversPerCar", s.getDriversPerCar());
+            row.put("playoffs", s.getPlayoffs().orElse(null));
+            row.put("hostSeriesId", s.getHostSeriesId().orElse(null));
+            row.put("className", s.getClassName().orElse(null));
+            row.put("paceOffsetPercent", Math.round(s.getPaceOffset() * 1000) / 10.0);
             row.put("teams", world.activeTeamsIn(s.getId()).size());
             series.add(row);
         }
@@ -665,11 +898,14 @@ public final class GameServer {
         view.put("teams", teams);
         view.put("drivers", world.drivers().size());
         view.put("canAddStructure", additions);
+        view.put("canRename", setup || world.offseasonStep() == 4);
+        view.put("setup", setup);
         view.put("canAddTeams", setup && world.drivers().isEmpty());
         boolean full = !world.allSeries().isEmpty() && world.allSeries().stream().allMatch(s -> world.activeTeamsIn(s.getId()).size() >= s.getMinTeams());
         view.put("canGenerateDrivers", setup && world.drivers().isEmpty() && full && !world.tracks().isEmpty());
         view.put("canStart", setup && !world.drivers().isEmpty());
         view.put("minTeamsFloor", world.getRules().universe().minTeamsFloor());
+        view.put("playoffPreset", io.rollingstart.PlayoffFormat.preset());
         return view;
     }
 
