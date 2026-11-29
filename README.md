@@ -24,7 +24,11 @@ anywhere.
   decide titles with elimination playoffs: field size, rounds, the final and
   playoff points are all yours to set.
 - **Endurance.** Run several classes in one race, each with its own title, and
-  share cars between two or three drivers who split the result.
+  share cars between two or three drivers who split the result. Single-seater
+  drivers can take an endurance seat on the weekends their own series is off.
+- **A real calendar.** Each series races on its own weekends through a 52-week
+  year, and races like a 500-miler can be opened to guest entries from teams in
+  other series, with the slowest qualifiers bumped from the grid.
 - **Hidden ratings, real drama.** Every driver and car has ratings you never see.
   Races are decided by dice and skill, so some seasons are runaway titles and others
   go to the final round.
@@ -71,7 +75,7 @@ Download `rolling-start-<version>.jar` from this repository's **Releases** page.
 Open a terminal in the folder where you saved the jar and run:
 
 ```
-java -jar rolling-start-1.1.0.jar
+java -jar rolling-start-1.2.0.jar
 ```
 
 (Use the version number of the file you downloaded.)

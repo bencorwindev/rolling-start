@@ -171,16 +171,16 @@ public class MidSeasonMarketTest {
             assertEquals(ContractEndReason.PROMOTED, old.getEndReason().get());
             assertEquals(2, old.getTerminatedLastRound());
             assertEquals(1, w.world.openRaceSeats(juniorTeam));
-            // The junior team's only option is the dropped driver, now a free agent
-            assertEquals(Optional.of(new Replacements(Replacements.Source.FREE_AGENT, List.of(w.d(1)))), w.world.replacementCandidates(juniorTeam));
+            // The only free agent is the dropped Formula driver, who can't drop down to Junior (1.2): nobody is available
+            assertEquals(Optional.empty(), w.world.replacementCandidates(juniorTeam));
+            assertFalse(w.world.mayRaceIn(w.d(1), w.world.team(juniorTeam).getSeriesId()));
         }
         @Test void theEngineFollowsTheChain(){
             TestWorld w = withJuniors();
             List<SeatContract> signed = new MidSeasonMarket(new RandomDiceRoller(new Random(2))).fillSeats(w.world, w.t(0));
-            assertEquals(2, signed.size());
-            for(Team team : w.world.teams())
-                assertEquals(0, w.world.openRaceSeats(team.getId()));
-            assertEquals(w.d(1), signed.get(1).getDriverId());
+            assertEquals(1, signed.size());   // the promotion; the junior seat it opens stays empty, as the dropped Formula driver can't drop down
+            assertEquals(0, w.world.openRaceSeats(w.t(0)));
+            assertEquals(1, w.world.teams().stream().mapToInt(t -> w.world.openRaceSeats(t.getId())).sum());
         }
     }
 

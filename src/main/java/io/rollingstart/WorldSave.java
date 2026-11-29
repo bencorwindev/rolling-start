@@ -29,11 +29,12 @@ record WorldSave(
         List<LineupSave> lineups,
         List<RaceResultSave> raceResults,
         List<SeasonSave> seasons,
-        List<CarNumberSave> carNumbers) {
+        List<CarNumberSave> carNumbers,
+        List<GuestEntrySave> guestEntries) {   // null before 1.2
 
-    static final int FORMAT = 6;   // 2: car numbers, driver codes, abbreviations, new rule groups; 3: subsidized salaries are full pay;
+    static final int FORMAT = 8;   // 2: car numbers, driver codes, abbreviations, new rule groups; 3: subsidized salaries are full pay;
                                    // 4: race lengths per series, earlier names; 5: per-race lengths, new rule values;
-                                   // 6: 1.1 market and academy values (see SaveUpgrades)
+                                   // 6: 1.1 market and academy values; 7: 1.2 weekends, guests; 8: expansion per open place (see SaveUpgrades)
 
     // earlierNames: oldest first, each with the last season it was used (never null after loading)
     record PyramidSave(long id, String name, double prestige, String abbreviation, List<EarlierName> earlierNames){}
@@ -76,7 +77,13 @@ record WorldSave(
     record RaceResultSave(long id, int season, int round, long seriesId, long trackId, long scoringSystemId, int totalLaps, List<RaceEntrySave> entries,
                           List<Integer> stageEndLaps){}   // null before stages
 
-    record CalendarSave(long seriesId, List<Long> trackIds){}
+    record CalendarSave(long seriesId, List<Long> trackIds, List<Integer> weekends, List<Integer> openToGuests){   // weekends null: 1, 2, 3...; openToGuests: weekends
+        CalendarSave(long seriesId, List<Long> trackIds){
+            this(seriesId, trackIds, null, null);
+        }
+    }
+
+    record GuestEntrySave(long id, int season, int round, long seriesId, long teamId, long driverId){}
 
     // A race with its own length: a series' round, in laps, metres or minutes
     record RaceLengthSave(long seriesId, int round, RaceLength.Kind kind, int value){}

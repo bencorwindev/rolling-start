@@ -41,13 +41,21 @@ public final class RookieGenerator {
     public static int rookiesNeeded(World world){
         int year = world.upcomingYear();
         int openSeats = 0;
+        java.util.Set<Long> seriesWithRoom = new java.util.HashSet<>();
         for(Team team : world.teams())
-            if(team.getStatus() == TeamStatus.ACTIVE)
-                openSeats += world.series(team.getSeriesId()).seatsPerTeam() - world.raceDriversOf(team.getId(), year, 1).size();
+            if(team.getStatus() == TeamStatus.ACTIVE){
+                int open = world.series(team.getSeriesId()).seatsPerTeam() - world.raceDriversOf(team.getId(), year, 1).size();
+                openSeats += open;
+                if(open > 0)
+                    seriesWithRoom.add(team.getSeriesId());
+            }
+        // A free agent counts only if they could take a seat in every series with room: not
+        // barred, and not kept from dropping down a pyramid (1.2), so the grids always fill
         int eligible = 0;
         for(Driver driver : world.drivers())
             if(driver.getStatus() != DriverStatus.RETIRED && world.raceContractOf(driver.getId(), year, 1).isEmpty()
-                    && world.absenceCovering(driver.getId(), year, 1).isEmpty() && !isBarredAnywhere(world, driver.getId()))
+                    && world.absenceCovering(driver.getId(), year, 1).isEmpty() && !isBarredAnywhere(world, driver.getId())
+                    && seriesWithRoom.stream().allMatch(s -> world.mayRaceIn(driver.getId(), s)))
                 eligible++;
         return Math.max(world.getRules().career().minRookies(), openSeats - eligible + world.getRules().generation().rookieBuffer());
     }

@@ -71,6 +71,19 @@ final class TestWorld {
         this(rules, teamOneInOrganizationZero, false, driverRatings);
     }
 
+    // As the basic world, with a change to the universe made before any driver exists
+    // (e.g. a smaller maximum grid), which setup only allows then
+    static TestWorld beforeDrivers(Rules rules, java.util.function.Consumer<TestWorld> change){
+        pendingChange = change;
+        try{
+            return new TestWorld(rules, false, false, 1.5, 1.4, 1.3, 1.2, 1.1, 1.0);
+        }
+        finally{
+            pendingChange = null;
+        }
+    }
+    private static java.util.function.Consumer<TestWorld> pendingChange;
+
     private TestWorld(Rules rules, boolean teamOneInOrganizationZero, boolean sharedCars, double... driverRatings){
         world = new World(rules, YEAR);
         pyramid = world.addPyramid("World", 1.0);
@@ -89,6 +102,8 @@ final class TestWorld {
             long owner = teamOneInOrganizationZero && i == 1 ? orgs.get(0).getId() : orgs.get(i).getId();
             teams.add(world.addStartingTeam("Team " + i, formula.getId(), owner, Nationality.GBR, teamRatings[i], NEUTRAL));
         }
+        if(pendingChange != null)
+            pendingChange.accept(this);
         for(int i = 0; i < driverRatings.length; i++)
             drivers.add(world.addDriver("Driver " + i, 2000, Nationality.GBR, Gender.MALE, driverRatings[i], NEUTRAL, false));
     }
@@ -315,6 +330,8 @@ final class TestWorld {
                         seats.add(OptionalLong.of(driverId));
                 while(seats.size() < s.seatsPerTeam())
                     seats.add(OptionalLong.empty());
+                world.enduranceDriverOf(team.getId(), year, round).ifPresent(d ->
+                    seats.add(world.enduranceDriverAvailable(d, year, round) ? OptionalLong.of(d) : OptionalLong.empty()));
                 all.put(team.getId(), seats);
             }
         }
@@ -336,7 +353,10 @@ final class TestWorld {
     void runRound(Map<Long, long[]> finishingOrders){
         if(!lineupsSet())
             defaultLineups();
+        int round = world.completedRounds() + 1;
         for(Series s : world.allSeries()){
+            if(world.currentSeason().get().trackFor(s.getId(), round).isEmpty())
+                continue;   // weekend off
             long[] order = finishingOrders.get(s.getId());
             world.addRaceResult(s.getId(), order == null || order.length == 0 ? entries(s.getId(), lineupOrderRolls(s.getId())) : entries(s.getId(), orderRolls(s.getId(), order)));
         }

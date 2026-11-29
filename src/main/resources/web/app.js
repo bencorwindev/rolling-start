@@ -241,13 +241,13 @@ function renderSeason() {
   const progress = state.pyramids.length > 1
     ? state.pyramids.map(p => {
         const races = Math.max(...seriesOf(p.id).map(s => s.races));
-        const run = Math.min(done, races);
+        const run = Math.max(...seriesOf(p.id).map(s => s.racesRun));
         return el("div", { class: "progress-row" }, el("span", { class: "progress-label" }, p.name), bar(run, races), el("span", { class: "muted" }, run + "/" + races));
       })
     : [bar(done, total)];
   show(
     el("h1", {}, state.year + " season"),
-    el("p", { class: "sub" }, inSeason ? "Round " + (done + 1) + " of " + total + " is next." : "Chequered flag: every round has run. Close the season to crown the champions and begin the offseason."),
+    el("p", { class: "sub" }, inSeason ? "Weekend " + (done + 1) + " of " + total + " is next." : "Chequered flag: every round has run. Close the season to crown the champions and begin the offseason."),
     el("div", { class: "panel flag" }, el("div", { class: "actions" }, inSeason ? next : null, finish), progress),
     latestPanel(),
     seriesPanel());
@@ -295,10 +295,11 @@ async function fillStandings(body, series) {
 }
 
 async function fillResults(body, series) {
-  const round = view.round || series.racesRun;
+  const rounds = series.raceRounds.slice(0, series.racesRun);   // the weekend of each race run
+  const round = view.round && rounds.includes(view.round) ? view.round : rounds[rounds.length - 1];
   const data = await api("/results?series=" + series.id + "&round=" + round);
-  const picker = el("select", { "aria-label": "Round" }, Array.from({ length: series.racesRun }, (_, i) =>
-    el("option", { value: i + 1, selected: i + 1 === round }, "Round " + (i + 1))));
+  const picker = el("select", { "aria-label": "Race" }, rounds.map((weekend, i) =>
+    el("option", { value: weekend, selected: weekend === round }, "Race " + (i + 1) + (weekend !== i + 1 ? " · weekend " + weekend : ""))));
   picker.addEventListener("change", () => { view.round = Number(picker.value); fillResults(body, series); });
   const winner = data.entries[0];
   const s = data.summary;
@@ -330,7 +331,7 @@ async function fillResults(body, series) {
         const gained = e.position && e.grid ? e.grid - e.position : null;
         return el("tr", { class: posClass(e.position) },
           el("td", { class: "pos" }, e.position ?? "–"), el("td", {}, plate(e.number)),
-          el("td", {}, crewCell(e),
+          el("td", {}, crewCell(e), e.guest ? el("span", { class: "tag" }, "Guest") : null,
             e.pole ? el("span", { class: "tag purple" }, "Pole") : null, e.fastestLap ? el("span", { class: "tag purple" }, "Fastest lap") : null),
           el("td", { class: "muted" }, teamA(e.teamId, e.team)), el("td", { class: "num" }, e.grid ?? "–"),
           el("td", { class: "num" }, gained === null || gained === 0 ? "" : el("span", { class: "gain " + (gained > 0 ? "up" : "down") }, (gained > 0 ? "▲" : "▼") + Math.abs(gained))),
@@ -405,33 +406,70 @@ async function renderNewTeams() {
 // Calendar editing for each series: add races, reorder, remove, and give a race its own length.
 // `calendars` maps series ID to track IDs and `lengths` series ID to a parallel list ({ kind, value } or
 // null for the series' length); both are edited in place.
-function calendarEditor(seriesList, tracks, calendars, lengths) {
+function calendarEditor(seriesList, tracks, calendars, lengths, weekends = {}, guests = {}) {
   const byId = Object.fromEntries(tracks.map(t => [t.id, t]));
-  return seriesList.map(s => {
+  // Every series weekend by weekend, to see clashes
+  const overview = el("section", { class: "panel" });
+  const drawOverview = () => {
+    const by = {};
+    seriesList.forEach(s => (weekends[s.id] || []).forEach(w => (by[w] = by[w] || []).push(s.abbreviation || s.name)));
+    const used = Object.keys(by).map(Number).sort((a, b) => a - b);
+    overview.replaceChildren(el("h2", {}, "Weekends", el("span", { class: "badge" }, used.length ? "season ends after weekend " + used[used.length - 1] : "none yet")),
+      el("p", { class: "muted" }, "Each series races on its own weekends (up to 52). Weekends with more than one series show who clashes."),
+      el("div", { class: "weekends" }, used.map(w => el("div", { class: "weekend" + (by[w].length > 1 ? " busy" : "") }, el("b", {}, w), el("span", {}, by[w].join(" · "))))));
+  };
+  const panels = seriesList.map(s => {
     const panel = el("section", { class: "panel" });
     if (!lengths[s.id]) lengths[s.id] = calendars[s.id].map(() => null);
+    if (!weekends[s.id]) weekends[s.id] = calendars[s.id].map((_, i) => i + 1);
+    if (!guests[s.id]) guests[s.id] = calendars[s.id].map(() => false);
     const draw = () => {
       const list = calendars[s.id];
       const own = lengths[s.id];
+      const when = weekends[s.id];
+      const open = guests[s.id];
+      drawOverview();
       const add = el("select", { "aria-label": "Add a race to " + s.name }, el("option", { value: "" }, "Add a race…"), tracks.map(t => el("option", { value: t.id }, t.name + " (" + t.type.toLowerCase() + ")")));
-      add.addEventListener("change", () => { if (add.value) { list.push(Number(add.value)); own.push(null); draw(); } });
+      add.addEventListener("change", () => { if (add.value) { list.push(Number(add.value)); own.push(null); open.push(false); when.push(Math.min(52, (when[when.length - 1] || 0) + 1)); draw(); } });
       panel.replaceChildren(
         el("p", { class: "crumb" }, s.crumb),
         el("h2", {}, s.name, el("span", { class: "badge" }, list.length + (list.length === 1 ? " race" : " races"))),
         list.length ? null : el("p", { class: "muted" }, "Every series needs at least one race."),
         el("div", { class: "cal" }, list.map((id, i) => {
           const up = el("button", { type: "button", class: "small ghost", "aria-label": "Move up", disabled: i === 0 }, "↑");
-          up.addEventListener("click", () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; [own[i - 1], own[i]] = [own[i], own[i - 1]]; draw(); });
+          up.addEventListener("click", () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; [own[i - 1], own[i]] = [own[i], own[i - 1]]; [open[i - 1], open[i]] = [open[i], open[i - 1]]; draw(); });   // weekends stay in order
           const remove = el("button", { type: "button", class: "small ghost", "aria-label": "Remove" }, "✕");
-          remove.addEventListener("click", () => { list.splice(i, 1); own.splice(i, 1); draw(); });
-          return el("div", { class: "cal-row" }, el("span", {}, el("span", { class: "muted" }, (i + 1) + ". "), flag(byId[id].country), byId[id].name, trackTag(byId[id].type)),
-            raceLengthControl(own, i, s), up, remove);
+          remove.addEventListener("click", () => { list.splice(i, 1); own.splice(i, 1); open.splice(i, 1); when.splice(i, 1); draw(); });
+          // The race's weekend: changing it moves the race into weekend order
+          const weekend = numberInput(when[i], { min: 1, max: 52, class: "small", "aria-label": "Weekend", style: "width:4.5em", title: "Weekend" });
+          weekend.addEventListener("change", () => {
+            const w = Math.max(1, Math.min(52, Math.round(Number(weekend.value)) || 1));
+            if (when.some((x, j) => j !== i && x === w)) { toast(s.name + " already races on weekend " + w); weekend.value = when[i]; return; }
+            when[i] = w;
+            const order = list.map((_, j) => j).sort((a, b) => when[a] - when[b]);
+            const [l, o, wk, g] = [order.map(j => list[j]), order.map(j => own[j]), order.map(j => when[j]), order.map(j => open[j])];
+            list.splice(0, list.length, ...l); own.splice(0, own.length, ...o); when.splice(0, when.length, ...wk); open.splice(0, open.length, ...g);
+            draw();
+          });
+          return el("div", { class: "cal-row" }, el("span", { class: "muted", style: "flex:0" }, "W"), weekend,
+            el("span", {}, el("span", { class: "muted" }, (i + 1) + ". "), flag(byId[id].country), byId[id].name, trackTag(byId[id].type)),
+            raceLengthControl(own, i, s), guestToggle(open, i), up, remove);
         })),
         el("div", { style: "margin-top:10px" }, add));
     };
     draw();
     return panel;
   });
+  drawOverview();
+  return [overview, ...panels];
+}
+
+// Whether a race takes guest entries from teams in other series that have the weekend off
+function guestToggle(open, i) {
+  const box = el("input", { type: "checkbox", "aria-label": "Open to guests" });
+  box.checked = !!open[i];
+  box.addEventListener("change", () => { open[i] = box.checked; });
+  return el("label", { class: "check guest", title: "Open to guest entries" }, box, "Guests");
 }
 
 // One race's length: the series' own, or laps, km or hours of its own
@@ -467,9 +505,11 @@ async function renderCalendars() {
   const hosts = new Set(universe.series.filter(s => s.hostSeriesId == null).map(s => s.id));   // classes race in their host's races
   const calendars = Object.fromEntries(suggested.series.filter(s => hosts.has(s.id)).map(s => [s.id, [...s.tracks]]));
   const lengths = Object.fromEntries(suggested.series.filter(s => hosts.has(s.id)).map(s => [s.id, [...s.lengths]]));
+  const weekends = Object.fromEntries(suggested.series.filter(s => hosts.has(s.id)).map(s => [s.id, [...s.weekends]]));
+  const guests = Object.fromEntries(suggested.series.filter(s => hosts.has(s.id)).map(s => [s.id, [...s.guests]]));
   const confirm = el("button", { type: "button" }, "Confirm calendars and run the offseason");
-  confirm.addEventListener("click", () => act(confirm, async () => { view.tab = "standings"; refresh(await api("/offseason/calendars", { calendars, lengths })); }));
-  show(...calendarEditor(orderedSeries(universe.pyramids, universe.series).filter(s => hosts.has(s.id)), universe.tracks, calendars, lengths), el("div", { class: "actions" }, confirm));
+  confirm.addEventListener("click", () => act(confirm, async () => { view.tab = "standings"; refresh(await api("/offseason/calendars", { calendars, lengths, weekends, guests })); }));
+  show(...calendarEditor(orderedSeries(universe.pyramids, universe.series).filter(s => hosts.has(s.id)), universe.tracks, calendars, lengths, weekends, guests), el("div", { class: "actions" }, confirm));
 }
 
 // ------------------------------------------------------------------ building a universe
@@ -794,10 +834,12 @@ async function renderSetup(universe) {
   if (universe.canStart) {
     const calendars = Object.fromEntries(universe.series.filter(s => s.hostSeriesId == null).map(s => [s.id, []]));
     const lengths = {};
+    const weekends = {};
+    const guests = {};
     const start = el("button", { type: "button" }, "Lights out: start the first season");
-    start.addEventListener("click", () => act(start, async () => refresh(await api("/setup/start", { calendars, lengths }))));
+    start.addEventListener("click", () => act(start, async () => refresh(await api("/setup/start", { calendars, lengths, weekends, guests }))));
     show(el("h2", { style: "margin-top:24px" }, "First season calendars"),
-      ...calendarEditor(orderedSeries(universe.pyramids, universe.series).filter(s => s.hostSeriesId == null), universe.tracks, calendars, lengths), el("div", { class: "actions" }, start));
+      ...calendarEditor(orderedSeries(universe.pyramids, universe.series).filter(s => s.hostSeriesId == null), universe.tracks, calendars, lengths, weekends, guests), el("div", { class: "actions" }, start));
   }
 }
 
@@ -943,6 +985,7 @@ async function renderDriver(id) {
     el("p", { class: "facts" },
       d.raceTeam ? el("span", {}, "Races for ", teamChip(d.raceTeam)) : (d.retired ? null : el("span", {}, el("b", {}, "Free agent"))),
       d.reserveTeam ? el("span", {}, "Reserve for ", teamChip(d.reserveTeam)) : null,
+      d.enduranceTeam ? el("span", {}, "Endurance with ", teamChip(d.enduranceTeam)) : null,
       d.academy ? el("span", {}, "Academy: ", orgA(d.academy.id, d.academy.name)) : null),
     d.inducted ? el("p", { class: "facts" }, el("span", { class: "tag purple" }, "Hall of Fame"), link("#/fame", "Inducted " + d.retired)) : null,
     el("div", { class: "stats" }, stat("Titles", s.titles), stat("Wins", s.wins), stat("Podiums", s.podiums), stat("Poles", s.poles),
@@ -1150,7 +1193,7 @@ async function renderNews() {
   const groups = [];
   let current = null;
   for (const item of data.items) {
-    const title = item.section === "preseason" ? "Before the season" : item.section === "champions" ? "Champions" : "Round " + item.round;
+    const title = item.section === "preseason" ? "Before the season" : item.section === "champions" ? "Champions" : "Weekend " + item.round;
     if (!current || current.title !== title) { current = { title, items: [] }; groups.push(current); }
     current.items.push(item);
   }

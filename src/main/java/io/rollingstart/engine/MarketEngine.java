@@ -95,6 +95,8 @@ public final class MarketEngine {
     private boolean mayJoin(World world, Candidate candidate, Team team){
         if(world.isBarred(candidate.driverId(), team.getSeriesId()) || !injuryAllows(world, candidate.driverId(), team))
             return false;
+        if(!world.mayRaceIn(candidate.driverId(), team.getSeriesId()))
+            return false;   // no dropping down a pyramid after racing higher
         if(!world.reserveDealsAllow(candidate.driverId(), team.getId(), world.upcomingYear(), 1))
             return false;
         if(candidate.current().isEmpty())
@@ -259,6 +261,51 @@ public final class MarketEngine {
     }
 
     // ---------------------------------------------------------------- reserve market (step 11)
+
+    // The secondary market (1.2, step 11, after reserves): each shared-car team without an
+    // endurance driver may sign one, a driver with a race seat in a series of single-driver
+    // cars whose main calendar leaves at least half the team's races free; the team takes
+    // the one it values most, for the reserve pay. One season; at most one per driver.
+    public List<SeatContract> enduranceMarket(World world){
+        if(world.offseasonStep() != 11)
+            throw new IllegalStateException("The endurance market runs in offseason step 11");
+        int year = world.upcomingYear();
+        MarketRules rules = world.getRules().market();
+        Map<Long, List<Integer>> weekends = world.upcomingWeekends();
+        List<SeatContract> signed = new ArrayList<>();
+        List<Team> teams = world.teams().stream().filter(t -> t.getStatus() == TeamStatus.ACTIVE && world.series(t.getSeriesId()).getDriversPerCar() > 1)
+            .sorted(Comparator.comparingInt((Team t) -> world.series(t.getSeriesId()).getTier())
+                .thenComparing(Comparator.comparingDouble((Team t) -> world.pyramid(world.series(t.getSeriesId()).getPyramidId()).getPrestige()).reversed())
+                .thenComparingLong(Team::getId)).toList();
+        for(Team team : teams){
+            if(world.enduranceDriverOf(team.getId(), year, 1).isPresent() || !dice.chance(rules.enduranceSeatChance()))
+                continue;
+            List<Integer> teamWeekends = weekends.getOrDefault(team.getSeriesId(), List.of());
+            if(teamWeekends.isEmpty())
+                continue;
+            long floor = world.getRules().economy().minimumReserveSalary(world.minimumSalary(team.getId()));
+            if(FinanceEngine.spendingLimit(world, team.getOrganizationId()) < floor)
+                continue;
+            Optional<Long> pick = world.drivers().stream()
+                .filter(d -> d.getStatus() != DriverStatus.RETIRED)
+                .map(Driver::getId)
+                .filter(d -> world.contractsOfDriver(d).stream().noneMatch(c -> c.getType() == io.rollingstart.ContractType.ENDURANCE && c.isActiveIn(year, 1)))
+                .filter(d -> world.raceContractOf(d, year, 1).map(c -> {
+                    Series main = world.series(world.team(c.getTeamId()).getSeriesId());
+                    if(main.getDriversPerCar() != 1 || c.getEndSeason() < year)
+                        return false;
+                    List<Integer> busy = weekends.getOrDefault(main.getId(), List.of());
+                    long free = teamWeekends.stream().filter(w -> !busy.contains(w)).count();
+                    return free * 2 >= teamWeekends.size();
+                }).orElse(false))
+                .max(Comparator.comparingDouble((Long d) -> teamValue(world, team, d)).thenComparing(Comparator.reverseOrder()));
+            if(pick.isEmpty())
+                continue;
+            long salary = reserveSalary(world, pick.get(), team);
+            signed.add(world.addSeatContract(pick.get(), team.getId(), io.rollingstart.ContractType.ENDURANCE, year, List.of(salary), false, false, Optional.empty()));
+        }
+        return List.copyOf(signed);
+    }
 
     public List<SeatContract> reserveMarket(World world){
         requireSetupOrStep(world, 11);

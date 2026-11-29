@@ -256,7 +256,7 @@ public class UniverseEditingTest {
             w.toStep(5);
             Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.setCalendars(Map.of(w.formula.getId(), List.of(w.road.getId())),
                 Map.of(w.formula.getId(), Map.of(2, RaceLength.laps(500)))));
-            assertEquals("Series " + w.formula.getId() + " has no round 2", e.getMessage());
+            assertEquals("Series " + w.formula.getId() + " has no race in round 2", e.getMessage());
         }
         @Test void lengthsSurviveASaveAndAreSuggestedNextYear(){
             TestWorld w = withLongRound();

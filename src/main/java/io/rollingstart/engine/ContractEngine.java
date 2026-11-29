@@ -86,9 +86,11 @@ public final class ContractEngine {
             Driver driver = world.driver(expiring.getDriverId());
             Team team = world.team(expiring.getTeamId());
             ContractType type = expiring.getType();
+            if(type == ContractType.ENDURANCE)
+                continue;   // endurance seats are signed afresh in the secondary market each year
             if(driver.getStatus() == DriverStatus.RETIRED || team.getStatus() != TeamStatus.ACTIVE)
                 continue;
-            if(type == ContractType.RACE && world.isBarred(driver.getId(), team.getSeriesId()))
+            if(type == ContractType.RACE && (world.isBarred(driver.getId(), team.getSeriesId()) || !world.mayRaceIn(driver.getId(), team.getSeriesId())))
                 continue;
             if(alreadySigned(world, driver.getId(), type, upcoming) || !hasRoom(world, team, type, upcoming))
                 continue;

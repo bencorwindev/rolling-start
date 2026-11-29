@@ -232,10 +232,11 @@ public final class GameServer {
                 else
                     game.autosave();
                 return state();
-            case "/offseason/suggested-calendars": return calendarsView(OffseasonRunner.suggestedCalendars(game.requireWorld()), OffseasonRunner.suggestedRaceLengths(game.requireWorld()));
+            case "/offseason/suggested-calendars": return calendarsView(OffseasonRunner.suggestedCalendars(game.requireWorld()), OffseasonRunner.suggestedRaceLengths(game.requireWorld()),
+                OffseasonRunner.suggestedWeekends(game.requireWorld()), OffseasonRunner.suggestedGuestRaces(game.requireWorld()));
             case "/offseason/calendars":
                 requirePost(post);
-                game.runner().confirmCalendars(game.requireWorld(), calendars(body), raceLengths(body));
+                game.runner().confirmCalendars(game.requireWorld(), calendars(body), raceLengths(body), weekends(body), guestRaces(body));
                 game.autosave();
                 return state();
             case "/tracks": return tracks();
@@ -398,7 +399,7 @@ public final class GameServer {
                     throw new IllegalStateException("The career has already started");
                 if(setupWorld.drivers().isEmpty())
                     throw new IllegalStateException("Generate the drivers first");
-                setupWorld.setCalendars(calendars(body), raceLengths(body));
+                setupWorld.setCalendars(calendars(body), raceLengths(body), weekends(body), guestRaces(body));
                 new io.rollingstart.engine.CarNumberEngine(game.dice()).assign(setupWorld);
                 setupWorld.startSeason();
                 game.autosave();
@@ -475,6 +476,7 @@ public final class GameServer {
             row.put("className", s.getClassName().orElse(null));
             row.put("races", current.isPresent() && current.get().getCalendars().containsKey(s.getId()) ? current.get().raceCount(s.getId()) : 0);
             row.put("racesRun", current.isPresent() ? world.resultsFor(current.get().getYear(), s.getId()).size() : 0);
+            row.put("raceRounds", current.isPresent() && current.get().getCalendars().containsKey(s.getId()) ? current.get().weekendsFor(s.getId()) : List.of());
             series.add(row);
         }
         state.put("series", series);
@@ -625,6 +627,8 @@ public final class GameServer {
             row.put("timeMillis", entry.raceTimeMillis().isPresent() ? entry.raceTimeMillis().getAsLong() : null);
             row.put("points", entry.points());
             row.put("stagePoints", entry.stagePoints());
+            if(world.isGuest(entry.driverId(), year, round))
+                row.put("guest", true);
             List<RaceEntry> crew = result.crewOf(entry);
             if(crew.size() > 1)
                 row.put("crew", crew.stream().map(e -> BrowseViews.driverLink(world, e.driverId())).toList());
@@ -798,23 +802,61 @@ public final class GameServer {
     }
 
     // Each series' tracks, with a parallel list of race lengths (null where the race uses the series' length)
-    private Map<String, Object> calendarsView(Map<Long, List<Long>> calendars, Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths){
+    private Map<String, Object> calendarsView(Map<Long, List<Long>> calendars, Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths, Map<Long, List<Integer>> weekendsBySeries,
+                                              Map<Long, java.util.Set<Integer>> guestRaces){
         World world = game.requireWorld();
         List<Map<String, Object>> series = new ArrayList<>();
         for(Series s : world.allSeries()){
             List<Long> tracks = calendars.getOrDefault(s.getId(), List.of());
             List<Map<String, Object>> lengths = new ArrayList<>();
-            for(int round = 1; round <= tracks.size(); round++){
-                io.rollingstart.RaceLength length = raceLengths.getOrDefault(s.getId(), Map.of()).get(round);
+            List<Integer> weekends = weekendsBySeries.getOrDefault(s.getId(), java.util.stream.IntStream.rangeClosed(1, tracks.size()).boxed().toList());
+            for(int i = 0; i < tracks.size(); i++){
+                io.rollingstart.RaceLength length = raceLengths.getOrDefault(s.getId(), Map.of()).get(weekends.get(i));
                 lengths.add(length == null ? null : Map.of("kind", length.kind().name(), "value", length.value()));
             }
-            series.add(Map.of("id", s.getId(), "name", s.getName(), "tracks", tracks, "lengths", lengths));
+            List<Boolean> guests = weekends.stream().map(w -> guestRaces.getOrDefault(s.getId(), java.util.Set.of()).contains(w)).toList();
+            series.add(Map.of("id", s.getId(), "name", s.getName(), "tracks", tracks, "lengths", lengths, "weekends", weekends, "guests", guests));
         }
         return Map.of("series", series);
     }
 
-    // "lengths": series ID to a list parallel with its calendar, null for the series' own length
+    // "guests": series ID to a list of booleans parallel with its calendar: races open to guests
+    private static Map<Long, java.util.Set<Integer>> guestRaces(JsonObject body){
+        Map<Long, java.util.Set<Integer>> open = new LinkedHashMap<>();
+        JsonObject given = body.getAsJsonObject("guests");
+        if(given == null)
+            return open;
+        Map<Long, List<Integer>> weekends = weekends(body);
+        for(String key : given.keySet()){
+            long id = Long.parseLong(key);
+            java.util.Set<Integer> rounds = new java.util.TreeSet<>();
+            JsonArray list = given.getAsJsonArray(key);
+            for(int i = 0; i < list.size(); i++)
+                if(list.get(i).getAsBoolean())
+                    rounds.add(weekends.containsKey(id) ? weekends.get(id).get(i) : i + 1);
+            if(!rounds.isEmpty())
+                open.put(id, rounds);
+        }
+        return open;
+    }
+
+    // "weekends": series ID to a list parallel with its calendar (missing: weekends 1, 2, 3...)
+    private static Map<Long, List<Integer>> weekends(JsonObject body){
+        Map<Long, List<Integer>> weekends = new LinkedHashMap<>();
+        JsonObject given = body.getAsJsonObject("weekends");
+        if(given != null)
+            for(String key : given.keySet()){
+                List<Integer> list = new ArrayList<>();
+                given.getAsJsonArray(key).forEach(w -> list.add(w.getAsInt()));
+                weekends.put(Long.parseLong(key), list);
+            }
+        return weekends;
+    }
+
+    // "lengths": series ID to a list parallel with its calendar, null for the series' own length;
+    // keyed in the game by each race's weekend
     private static Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths(JsonObject body){
+        Map<Long, List<Integer>> weekends = weekends(body);
         Map<Long, Map<Integer, io.rollingstart.RaceLength>> lengths = new LinkedHashMap<>();
         JsonObject given = body.getAsJsonObject("lengths");
         if(given == null)
@@ -825,7 +867,7 @@ public final class GameServer {
             for(int i = 0; i < list.size(); i++)
                 if(!list.get(i).isJsonNull()){
                     JsonObject length = list.get(i).getAsJsonObject();
-                    rounds.put(i + 1, new io.rollingstart.RaceLength(io.rollingstart.RaceLength.Kind.valueOf(string(length, "kind")), (int) Math.round(number(length, "value"))));
+                    rounds.put(weekends.containsKey(Long.parseLong(key)) ? weekends.get(Long.parseLong(key)).get(i) : i + 1, new io.rollingstart.RaceLength(io.rollingstart.RaceLength.Kind.valueOf(string(length, "kind")), (int) Math.round(number(length, "value"))));
                 }
             if(!rounds.isEmpty())
                 lengths.put(Long.parseLong(key), rounds);

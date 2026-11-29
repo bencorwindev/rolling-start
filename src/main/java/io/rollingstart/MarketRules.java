@@ -20,6 +20,9 @@ package io.rollingstart;
 //   organization's teams (this season or next) gets organizationBonus from the team
 //   (and in the reserve ranking) and organizationLoyalty in their own seat value;
 //   an academy member gets the academy bonus instead (the two don't stack).
+// Endurance seats (1.2): in the secondary market each shared-car team signs, with
+//   enduranceSeatChance, one driver from a series of single-driver cars whose main
+//   calendar leaves at least half the team's races free (the one it values most).
 public record MarketRules(
         double teamValuationMin,
         double teamValuationMax,
@@ -37,14 +40,23 @@ public record MarketRules(
         double reservePotentialWeight,
         double reserveAskShare,
         double organizationBonus,
-        double organizationLoyalty) {
+        double organizationLoyalty,
+        double enduranceSeatChance) {
+
+    public MarketRules(double teamValuationMin, double teamValuationMax, double driverValuationMin, double driverValuationMax, double carFitBonus,
+                       double potentialWeight, double academyBonus, double barredChampionBonus, double tierScoreStep, double teamStrengthWeight,
+                       double academyLoyalty, double homeBonus, double salaryWeight, double reservePotentialWeight, double reserveAskShare,
+                       double organizationBonus, double organizationLoyalty){
+        this(teamValuationMin, teamValuationMax, driverValuationMin, driverValuationMax, carFitBonus, potentialWeight, academyBonus, barredChampionBonus,
+            tierScoreStep, teamStrengthWeight, academyLoyalty, homeBonus, salaryWeight, reservePotentialWeight, reserveAskShare, organizationBonus, organizationLoyalty, 0.5);
+    }
 
     // Without organization loyalty
     public MarketRules(double teamValuationMin, double teamValuationMax, double driverValuationMin, double driverValuationMax, double carFitBonus,
                        double potentialWeight, double academyBonus, double barredChampionBonus, double tierScoreStep, double teamStrengthWeight,
                        double academyLoyalty, double homeBonus, double salaryWeight, double reservePotentialWeight, double reserveAskShare){
         this(teamValuationMin, teamValuationMax, driverValuationMin, driverValuationMax, carFitBonus, potentialWeight, academyBonus, barredChampionBonus,
-            tierScoreStep, teamStrengthWeight, academyLoyalty, homeBonus, salaryWeight, reservePotentialWeight, reserveAskShare, 0, 0);
+            tierScoreStep, teamStrengthWeight, academyLoyalty, homeBonus, salaryWeight, reservePotentialWeight, reserveAskShare, 0, 0, 0.5);
     }
 
     public MarketRules {
@@ -58,12 +70,14 @@ public record MarketRules(
                 throw new IllegalArgumentException("Weights must not be negative");
         if(!(tierScoreStep > 0 && tierScoreStep <= 1))
             throw new IllegalArgumentException("Tier score step must be above 0 and at most 1");
+        if(!(enduranceSeatChance >= 0 && enduranceSeatChance <= 1))
+            throw new IllegalArgumentException("Endurance seat chance must be between 0 and 1");
         if(!(reserveAskShare >= 0 && reserveAskShare <= 1))
             throw new IllegalArgumentException("Reserve ask share must be between 0 and 1");
     }
 
     public static MarketRules defaults(){
-        return new MarketRules(0.85, 1.15, 0.92, 1.08, 0.1, 0.5, 0.25, 0.1, 0.6, 0.5, 0.4, 0.1, 0.2, 0.5, 0.5, 0.08, 0.15);   // 1.1: academy 0.25/0.4 (was 0.15/0.3), organization 0.08/0.15
+        return new MarketRules(0.85, 1.15, 0.92, 1.08, 0.1, 0.5, 0.25, 0.1, 0.6, 0.5, 0.4, 0.1, 0.2, 0.5, 0.5, 0.08, 0.15, 0.5);   // 1.1: academy 0.25/0.4 (was 0.15/0.3), organization 0.08/0.15
     }
 
     public double tierScore(int tier){

@@ -203,10 +203,32 @@ public class WorldTest {
             assertEquals("No expansion team is planned for Formula", e.getMessage());
 
             TestWorld lucky = afterOneSeason(fullGrid(new TestWorld()), 0, 1, 2, 3, 4, 5);
-            assertEquals(List.of(new PlannedTeam(lucky.formula.getId(), PlannedTeam.Kind.EXPANSION)), lucky.planExpansion());
+            assertEquals(List.of(new PlannedTeam(lucky.formula.getId(), PlannedTeam.Kind.EXPANSION), new PlannedTeam(lucky.formula.getId(), PlannedTeam.Kind.EXPANSION)), lucky.planExpansion());
             lucky.world.addExpansionTeam("Expansion", lucky.formula.getId(), lucky.o(1), Nationality.GBR, 1.5, TestWorld.NEUTRAL);
+            lucky.world.addExpansionTeam("Expansion 2", lucky.formula.getId(), lucky.o(1), Nationality.GBR, 1.5, TestWorld.NEUTRAL);
             e = assertThrows(IllegalStateException.class, () -> lucky.world.addExpansionTeam("Again", lucky.formula.getId(), lucky.o(1), Nationality.GBR, 1.5, TestWorld.NEUTRAL));
             assertEquals("No expansion team is planned for Formula", e.getMessage());
+        }
+        // 1.2: once a driver has raced at a tier, they can't sign lower in the same pyramid
+        @Test void noDroppingDownAPyramid(){
+            TestWorld w = new TestWorld();
+            Series junior = w.addJunior();
+            w.signFullGrid();
+            w.signJuniorGrid();
+            w.start(1);
+            w.runRound();
+            w.world.closeSeason(new FixedDiceRoller());
+            assertFalse(w.world.mayRaceIn(w.d(0), junior.getId()));
+            assertTrue(w.world.mayRaceIn(w.d(6), w.formula.getId()));   // moving up is fine
+            Exception e = assertThrows(IllegalArgumentException.class, () -> w.signRace(w.d(0), w.t(3), 1));
+            assertEquals("Driver 0 has raced in Formula, so can't drop down to Junior", e.getMessage());
+        }
+        @Test void otherPyramidsStayOpen(){
+            TestWorld w = new TestWorld();
+            Series cup = w.world.addSeries("Cup", w.world.addPyramid("Stock", 0.5).getID(), 1, 2, 3, 4, w.simple.getId(), TestWorld.TEST_LENGTH);
+            assertTrue(w.world.mayRaceIn(w.d(0), cup.getId()));
+            w.signRace(w.d(0), w.t(0), 1);
+            assertTrue(w.world.mayRaceIn(w.d(0), cup.getId()));
         }
         @Test void belowMinimumMeansRequiredTeamsNotExpansion(){
             TestWorld w = afterOneSeason(fullGrid(new TestWorld()), 0, 1, 2, 3, 4, 5);
@@ -217,12 +239,15 @@ public class WorldTest {
             TestWorld w = afterOneSeason(fullGrid(new TestWorld()), 0, 1, 2, 3, 4, 5);
             w.planExpansion();
             w.world.addExpansionTeam("Fourth", w.formula.getId(), w.o(1), Nationality.GBR, 1.5, TestWorld.NEUTRAL);
+            w.world.addExpansionTeam("Fifth", w.formula.getId(), w.o(1), Nationality.GBR, 1.5, TestWorld.NEUTRAL);
             w.signFullGrid();
             w.start(1);
             w.runRound(0, 1, 2, 3, 4, 5);
             w.world.closeSeason(new FixedDiceRoller());
+            w.toStep(4);
+            w.world.changeTeamLimits(w.formula.getId(), 3, 7);   // room again
             w.planExpansion();
-            assertDoesNotThrow(() -> w.world.addExpansionTeam("Fifth", w.formula.getId(), w.o(1), Nationality.GBR, 1.5, TestWorld.NEUTRAL));
+            assertDoesNotThrow(() -> w.world.addExpansionTeam("Sixth", w.formula.getId(), w.o(1), Nationality.GBR, 1.5, TestWorld.NEUTRAL));
         }
         @Test void planOncePerOffseason(){
             TestWorld w = afterOneSeason(fullGrid(new TestWorld()), 0, 1, 2, 3, 4, 5);
@@ -237,8 +262,9 @@ public class WorldTest {
             assertEquals("New teams must be planned before the offseason moves on", e.getMessage());
             w.world.planNewTeams(TestWorld.ALWAYS_EXPAND);
             e = assertThrows(IllegalStateException.class, w.world::advanceOffseason);
-            assertEquals("1 planned team(s) must be founded first", e.getMessage());
+            assertEquals("2 planned team(s) must be founded first", e.getMessage());
             w.world.addExpansionTeam("New", w.formula.getId(), w.o(1), Nationality.GBR, 1.5, TestWorld.NEUTRAL);
+            w.world.addExpansionTeam("Newer", w.formula.getId(), w.o(1), Nationality.GBR, 1.5, TestWorld.NEUTRAL);
             assertEquals(5, w.world.advanceOffseason());
             assertFalse(w.world.newTeamsPlanned());
         }

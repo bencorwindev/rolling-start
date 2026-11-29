@@ -46,9 +46,11 @@ public record CareerRules(
     public boolean isValidContractLength(ContractType type, int seasons){
         if(type == null)
             throw new IllegalArgumentException("Contract type must not be null");
-        return type == ContractType.RACE
-            ? seasons >= minRaceContractSeasons && seasons <= maxRaceContractSeasons
-            : seasons == reserveContractSeasons;
+        return switch(type){
+            case RACE -> seasons >= minRaceContractSeasons && seasons <= maxRaceContractSeasons;
+            case RESERVE -> seasons == reserveContractSeasons;
+            case ENDURANCE -> seasons == 1;
+        };
     }
 
     // Races an injured free agent may still miss and sign: a share of the calendar, rounded half up

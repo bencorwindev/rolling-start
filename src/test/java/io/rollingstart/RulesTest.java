@@ -115,8 +115,8 @@ public class RulesTest {
         @Test void defaults(){
             UniverseRules rules = UniverseRules.defaults();
             assertEquals(3, rules.minTeamsFloor());
-            assertEquals(0.20, rules.expansionChance());
-            assertEquals(1, rules.maxExpansionsPerSeries());
+            assertEquals(0.10, rules.expansionChance());   // 1.2: per open place
+            assertEquals(2, rules.maxExpansionsPerSeries());
         }
         @Test void invalid(){
             assertThrows(IllegalArgumentException.class, () -> new UniverseRules(0, 0.2, 1));

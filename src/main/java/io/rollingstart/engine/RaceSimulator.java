@@ -97,9 +97,16 @@ public final class RaceSimulator {
             // Shared cars: car k's crew sits in seats (k-1)·D to k·D-1; a crew with nobody doesn't start
             int perCar = series.getDriversPerCar();
             List<java.util.OptionalLong> seats = lineup.getSeats();
-            for(int first = 0; first < seats.size(); first += perCar){
+            int teamSeats = series.seatsPerTeam();
+            for(int first = 0; first < teamSeats; first += perCar){
                 List<Member> crew = new ArrayList<>();
+                List<Integer> crewSeats = new ArrayList<>();
                 for(int i = first; i < Math.min(first + perCar, seats.size()); i++)
+                    crewSeats.add(i);
+                if(first == 0)
+                    for(int i = teamSeats; i < seats.size(); i++)
+                        crewSeats.add(i);   // an endurance driver joins the first car
+                for(int i : crewSeats)
                     if(seats.get(i).isPresent()){
                         long driverId = seats.get(i).getAsLong();
                         double driverRating = season.startingDriverRating(driverId)
@@ -110,10 +117,19 @@ public final class RaceSimulator {
                     cars.add(new Car(crew, perCar == 1 ? 0 : first / perCar + 1, team.getId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType())));
             }
         }
+        // Guest entries: one car each, with a driver from another series
+        for(io.rollingstart.GuestEntry guest : world.guestEntries(seriesId, year, round)){
+            TeamRatingSnapshot teamRating = season.startingTeamRating(guest.teamId())
+                .orElseThrow(() -> new IllegalStateException("Team " + guest.teamId() + " has no starting rating"));
+            double driverRating = season.startingDriverRating(guest.driverId())
+                .orElseThrow(() -> new IllegalStateException("Driver " + guest.driverId() + " has no starting rating"));
+            cars.add(new Car(List.of(new Member(guest.driverId(), driverRating, world.driver(guest.driverId()).getTrackAdjustments().getAdjustment(track.getTrackType()))),
+                0, guest.teamId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType())));
+        }
         if(cars.isEmpty())
             throw new IllegalStateException(series.getName() + " has no drivers in round " + round);
 
-        qualify(cars, raceRules);
+        qualify(cars, raceRules, series.getCarsPerTeam() * series.getMaxTeams());
         List<Car> grid = cars.stream().filter(c -> c.gridPosition > 0).sorted(Comparator.comparingInt(c -> c.gridPosition)).toList();
         for(Car car : grid)
             car.gridBonus = raceRules.gridBonusPercent(car.gridPosition, grid.size());
@@ -150,14 +166,16 @@ public final class RaceSimulator {
         return world.currentSeason().get();
     }
 
-    private void qualify(List<Car> cars, RaceRules raceRules){
+    // The grid holds at most `cap` cars (cars per team × maximum teams); with guests the
+    // slowest qualifiers beyond it miss the race
+    private void qualify(List<Car> cars, RaceRules raceRules, int cap){
         for(Car car : cars){
             car.qualifyingRoll = dice.roll(raceRules.dieSides());
             car.qualifyingScore = round2(car.qualifyingRoll * car.effective);
         }
         List<Car> qualifiers = cars.stream().filter(c -> !raceRules.isDnq(c.qualifyingRoll)).toList();
         List<Car> grid = rank(qualifiers, Comparator.comparingDouble((Car c) -> c.qualifyingScore).reversed());
-        for(int i = 0; i < grid.size(); i++)
+        for(int i = 0; i < Math.min(cap, grid.size()); i++)
             grid.get(i).gridPosition = i + 1;
     }
 

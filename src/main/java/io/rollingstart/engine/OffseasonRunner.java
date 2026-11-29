@@ -75,7 +75,7 @@ public final class OffseasonRunner {
                 case 8 -> rookies.generate(world);
                 case 9 -> academies.recruit(world);
                 case 10 -> market.raceMarket(world);
-                case 11 -> market.reserveMarket(world);
+                case 11 -> { market.reserveMarket(world); market.enduranceMarket(world); }
                 case 12 -> {
                     contracts.graduate(world);
                     numbers.assign(world);
@@ -124,6 +124,33 @@ public final class OffseasonRunner {
             if(last.getCalendars().containsKey(series.getId()))
                 calendars.put(series.getId(), List.copyOf(last.getCalendars().get(series.getId())));
         return calendars;
+    }
+
+    // Last season's races open to guests (they go with the suggested calendars)
+    public static Map<Long, java.util.Set<Integer>> suggestedGuestRaces(World world){
+        Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
+        return Map.copyOf(last.getGuestRaces());
+    }
+
+    public Pause confirmCalendars(World world, Map<Long, List<Long>> calendars, Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths, Map<Long, List<Integer>> weekends,
+                                  Map<Long, java.util.Set<Integer>> openToGuests){
+        requireStep(world, 5);
+        world.setCalendars(calendars, raceLengths, weekends, openToGuests);
+        world.advanceOffseason();
+        return advance(world);
+    }
+
+    // Last season's race weekends, for the series that raced (they go with the suggested calendars)
+    public static Map<Long, List<Integer>> suggestedWeekends(World world){
+        Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
+        return Map.copyOf(last.getWeekends());
+    }
+
+    public Pause confirmCalendars(World world, Map<Long, List<Long>> calendars, Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths, Map<Long, List<Integer>> weekends){
+        requireStep(world, 5);
+        world.setCalendars(calendars, raceLengths, weekends);
+        world.advanceOffseason();
+        return advance(world);
     }
 
     // Last season's races with their own length, for the series that raced (they go with the suggested calendars)

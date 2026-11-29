@@ -8,8 +8,10 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalLong;
 
-// One year of racing across every series. Round N of every series runs
-// together; a series with fewer races simply has none in the later rounds.
+// One year of racing across every series, run weekend by weekend ("rounds"; at most
+// MAX_WEEKENDS). Each series races on its own weekends, in order (1.2); without
+// weekends given, a series races on weekends 1, 2, 3... The season ends after the
+// last weekend any series races.
 //
 // Fixed at the start: calendars (each series' track IDs in round order) and a
 // snapshot of every driver's and team's rating. Driver track adjustments never
@@ -21,6 +23,8 @@ public class Season {
     private final long id;
     private final int year;
     private final Map<Long, List<Long>> calendars;
+    private final Map<Long, List<Integer>> weekends;   // per series: the weekend of each race, rising
+    private final Map<Long, java.util.Set<Integer>> guestRaces;   // per series: weekends whose race is open to guest entries
     private final Map<Long, Double> driverRatings;
     private final Map<Long, TeamRatingSnapshot> teamRatings;
     private final Map<Long, Map<Integer, RaceLength>> raceLengths;   // per series: rounds with their own length
@@ -37,9 +41,25 @@ public class Season {
         this(id, year, calendars, driverRatings, teamRatings, raceLengths, Map.of());
     }
 
+    public static final int MAX_WEEKENDS = 52;
+
     // playoffs: each series with playoffs and its format; its calendar must leave a regular season
     Season(long id, int year, Map<Long, List<Long>> calendars, Map<Long, Double> driverRatings, Map<Long, TeamRatingSnapshot> teamRatings,
            Map<Long, Map<Integer, RaceLength>> raceLengths, Map<Long, PlayoffFormat> playoffs){
+        this(id, year, calendars, driverRatings, teamRatings, raceLengths, playoffs, Map.of());
+    }
+
+    // weekends: for any series, the weekend of each of its races (rising, 1 to MAX_WEEKENDS);
+    // a series left out races on weekends 1, 2, 3...
+    Season(long id, int year, Map<Long, List<Long>> calendars, Map<Long, Double> driverRatings, Map<Long, TeamRatingSnapshot> teamRatings,
+           Map<Long, Map<Integer, RaceLength>> raceLengths, Map<Long, PlayoffFormat> playoffs, Map<Long, List<Integer>> weekends){
+        this(id, year, calendars, driverRatings, teamRatings, raceLengths, playoffs, weekends, Map.of());
+    }
+
+    // guestRaces: for any series, the weekends whose race is open to guest entries
+    Season(long id, int year, Map<Long, List<Long>> calendars, Map<Long, Double> driverRatings, Map<Long, TeamRatingSnapshot> teamRatings,
+           Map<Long, Map<Integer, RaceLength>> raceLengths, Map<Long, PlayoffFormat> playoffs, Map<Long, List<Integer>> weekends,
+           Map<Long, java.util.Set<Integer>> guestRaces){
         this.id = id;
         this.year = year;
         if(calendars == null || calendars.isEmpty())
@@ -57,6 +77,51 @@ public class Season {
             calendarCopy.put(calendar.getKey(), List.copyOf(tracks));
         }
         this.calendars = Collections.unmodifiableMap(calendarCopy);
+
+        if(weekends == null)
+            throw new IllegalArgumentException("Weekends must not be null");
+        Map<Long, List<Integer>> weekendCopy = new LinkedHashMap<>();
+        for(Map.Entry<Long, List<Long>> calendar : calendarCopy.entrySet()){
+            List<Integer> given = weekends.get(calendar.getKey());
+            List<Integer> list = new java.util.ArrayList<>();
+            if(given == null)
+                for(int i = 1; i <= calendar.getValue().size(); i++)
+                    list.add(i);
+            else{
+                if(given.size() != calendar.getValue().size())
+                    throw new IllegalArgumentException("Series " + calendar.getKey() + " needs a weekend for each of its " + calendar.getValue().size() + " races");
+                int previous = 0;
+                for(Integer weekend : given){
+                    if(weekend == null || weekend <= previous)
+                        throw new IllegalArgumentException("Series " + calendar.getKey() + "'s races must be on rising weekends, one race a weekend");
+                    if(weekend > MAX_WEEKENDS)
+                        throw new IllegalArgumentException("A season has at most " + MAX_WEEKENDS + " weekends");
+                    previous = weekend;
+                    list.add(weekend);
+                }
+            }
+            if(list.size() > MAX_WEEKENDS)
+                throw new IllegalArgumentException("A season has at most " + MAX_WEEKENDS + " weekends");
+            weekendCopy.put(calendar.getKey(), List.copyOf(list));
+        }
+        for(Long series : weekends.keySet())
+            if(!calendarCopy.containsKey(series))
+                throw new IllegalArgumentException("Series " + series + " has weekends but no calendar");
+        this.weekends = Collections.unmodifiableMap(weekendCopy);
+
+        if(guestRaces == null)
+            throw new IllegalArgumentException("Guest races must not be null");
+        Map<Long, java.util.Set<Integer>> guestCopy = new LinkedHashMap<>();
+        for(Map.Entry<Long, java.util.Set<Integer>> open : guestRaces.entrySet()){
+            if(open.getKey() == null || open.getValue() == null || !weekendCopy.containsKey(open.getKey()))
+                throw new IllegalArgumentException("Series " + open.getKey() + " has guest races but no calendar");
+            for(Integer weekend : open.getValue())
+                if(weekend == null || !weekendCopy.get(open.getKey()).contains(weekend))
+                    throw new IllegalArgumentException("Series " + open.getKey() + " has no race in round " + weekend + " to open to guests");
+            if(!open.getValue().isEmpty())
+                guestCopy.put(open.getKey(), java.util.Set.copyOf(new java.util.TreeSet<>(open.getValue())));
+        }
+        this.guestRaces = Collections.unmodifiableMap(guestCopy);
 
         if(driverRatings == null || teamRatings == null)
             throw new IllegalArgumentException("Rating snapshots must not be null");
@@ -85,8 +150,8 @@ public class Season {
             for(Map.Entry<Integer, RaceLength> round : series.getValue().entrySet()){
                 if(round.getKey() == null || round.getValue() == null)
                     throw new IllegalArgumentException("Race lengths cannot contain null values");
-                if(round.getKey() < 1 || round.getKey() > calendar.size())
-                    throw new IllegalArgumentException("Series " + series.getKey() + " has no round " + round.getKey());
+                if(round.getKey() == null || !weekendCopy.get(series.getKey()).contains(round.getKey()))
+                    throw new IllegalArgumentException("Series " + series.getKey() + " has no race in round " + round.getKey());
                 rounds.put(round.getKey(), round.getValue());
             }
             if(!rounds.isEmpty())
@@ -146,12 +211,31 @@ public class Season {
         return finalStandings != null;
     }
 
-    // Number of rounds: the longest calendar
+    // Number of rounds: the last weekend any series races
     public int roundCount(){
         int rounds = 0;
-        for(List<Long> tracks : calendars.values())
-            rounds = Math.max(rounds, tracks.size());
+        for(List<Integer> list : weekends.values())
+            rounds = Math.max(rounds, list.get(list.size() - 1));
         return rounds;
+    }
+
+    // True if the series' race that weekend is open to guest entries
+    public boolean openToGuests(long seriesId, int round){
+        return guestRaces.getOrDefault(seriesId, java.util.Set.of()).contains(round);
+    }
+
+    public Map<Long, java.util.Set<Integer>> getGuestRaces(){
+        return guestRaces;
+    }
+
+    // The weekend of each of the series' races, in order
+    public List<Integer> weekendsFor(long seriesId){
+        calendarFor(seriesId);
+        return weekends.get(seriesId);
+    }
+
+    public Map<Long, List<Integer>> getWeekends(){
+        return weekends;
     }
 
     public int raceCount(long seriesId){
@@ -170,7 +254,8 @@ public class Season {
         if(round < 1)
             throw new IllegalArgumentException("Round must be at least 1");
         List<Long> calendar = calendarFor(seriesId);
-        return round <= calendar.size() ? OptionalLong.of(calendar.get(round - 1)) : OptionalLong.empty();
+        int race = weekends.get(seriesId).indexOf(round);
+        return race >= 0 ? OptionalLong.of(calendar.get(race)) : OptionalLong.empty();
     }
 
     public OptionalDouble startingDriverRating(long driverId){

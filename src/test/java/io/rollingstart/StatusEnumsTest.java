@@ -65,11 +65,12 @@ public class StatusEnumsTest {
     @Nested
     class ContractTypeTest{
         @Test void values(){
-            assertEquals(List.of(ContractType.RACE, ContractType.RESERVE), Arrays.asList(ContractType.values()));
+            assertEquals(List.of(ContractType.RACE, ContractType.RESERVE, ContractType.ENDURANCE), Arrays.asList(ContractType.values()));
         }
         @Test void displayNames(){
             assertEquals("Race", ContractType.RACE.getDisplayName());
             assertEquals("Reserve", ContractType.RESERVE.getDisplayName());
+            assertEquals("Endurance seat", ContractType.ENDURANCE.getDisplayName());
         }
     }
 

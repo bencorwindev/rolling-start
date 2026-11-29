@@ -28,10 +28,14 @@ public class TeamGeneratorTest {
         @Test void expansionRoll(){
             TestWorld w = offseason();
             w.toStep(4);
-            assertEquals(List.of(new PlannedTeam(w.formula.getId(), PlannedTeam.Kind.EXPANSION)), w.world.planNewTeams(new FixedDiceRoller().fractions(0.1)));
+            // Two open places (3 of 5 teams): each rolls 10%; the first succeeds, the second doesn't
+            assertEquals(List.of(new PlannedTeam(w.formula.getId(), PlannedTeam.Kind.EXPANSION)), w.world.planNewTeams(new FixedDiceRoller().fractions(0.05, 0.5)));
             TestWorld unlucky = offseason();
             unlucky.toStep(4);
-            assertEquals(List.of(), unlucky.world.planNewTeams(new FixedDiceRoller().fractions(0.5)));
+            assertEquals(List.of(), unlucky.world.planNewTeams(new FixedDiceRoller().fractions(0.5, 0.5)));
+            TestWorld both = offseason();
+            both.toStep(4);
+            assertEquals(2, both.world.planNewTeams(new FixedDiceRoller().fractions(0.05, 0.05)).size());
         }
         @Test void requiredTeamsBelowMinimumWithoutARoll(){
             TestWorld w = offseason();
@@ -41,13 +45,8 @@ public class TeamGeneratorTest {
         }
         @Test void noExpansionAtMaximum(){
             TestWorld w = offseason();
-            w.planExpansion();
+            assertEquals(2, w.planExpansion().size());   // both open places
             w.world.addExpansionTeam("Four", w.formula.getId(), w.o(0), Nationality.GBR, 1.0, TestWorld.NEUTRAL);
-            w.signFullGrid();
-            w.start(1);
-            w.runRound();
-            w.world.closeSeason(new RandomDiceRoller(new Random(2)));
-            w.planExpansion();
             w.world.addExpansionTeam("Five", w.formula.getId(), w.o(0), Nationality.GBR, 1.0, TestWorld.NEUTRAL);
             w.signFullGrid();
             w.start(1);

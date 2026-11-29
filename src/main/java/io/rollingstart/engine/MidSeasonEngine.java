@@ -5,6 +5,7 @@ import io.rollingstart.DiceRoller;
 import io.rollingstart.Driver;
 import io.rollingstart.DriverStatus;
 import io.rollingstart.InjuryRules;
+import io.rollingstart.MidSeasonRules;
 import io.rollingstart.SeatContract;
 import io.rollingstart.Season;
 import io.rollingstart.Series;
@@ -59,6 +60,7 @@ public final class MidSeasonEngine {
         moves.dropsAndReplacements(world);
         rollInjuries(world, season, round);
         setLineups(world, season, round);
+        rollGuests(world, season, round);
     }
 
     private void rollInjuries(World world, Season season, int round){
@@ -106,6 +108,42 @@ public final class MidSeasonEngine {
             : new AbsenceEnd(season.getYear() + 1, length - counting.size());
     }
 
+    // Guest entries (1.2): for each race this weekend open to guests, every team whose own
+    // series has the weekend off (and whose organization isn't in debt) rolls to enter one
+    // car, more likely from a prestigious series; it brings its highest-rated race driver
+    // who is free. Teams roll in ID order, races in series order; a team enters at most once.
+    private void rollGuests(World world, Season season, int round){
+        MidSeasonRules rules = world.getRules().midSeason();
+        if(rules.guestChance() <= 0)
+            return;
+        int year = season.getYear();
+        for(Series host : world.allSeries()){
+            if(!season.getCalendars().containsKey(host.getId()) || season.trackFor(host.getId(), round).isEmpty() || !season.openToGuests(host.getId(), round))
+                continue;
+            for(Team team : world.teams()){
+                if(team.getStatus() != io.rollingstart.TeamStatus.ACTIVE)
+                    continue;
+                Series own = world.series(team.getSeriesId());
+                if(world.hostOf(own.getId()).getId() == world.hostOf(host.getId()).getId())
+                    continue;
+                if(season.getCalendars().containsKey(own.getId()) && season.trackFor(own.getId(), round).isPresent())
+                    continue;   // its own series races this weekend
+                if(world.organization(team.getOrganizationId()).getBalance() < 0)
+                    continue;   // no money for one-offs
+                if(world.guestEntries().stream().anyMatch(g -> g.season() == year && g.round() == round && g.teamId() == team.getId()))
+                    continue;
+                double weight = world.pyramid(own.getPyramidId()).getPrestige() * world.getRules().market().tierScore(own.getTier());
+                double chance = rules.guestChance() * (1 - rules.guestPrestigeWeight() + rules.guestPrestigeWeight() * weight);
+                if(!dice.chance(chance))
+                    continue;
+                Optional<Long> driver = world.raceDriversOf(team.getId(), year, round).stream()
+                    .filter(d -> world.absenceCovering(d, year, round).isEmpty() && world.lineupOfDriver(d, year, round).isEmpty() && !world.isGuest(d, year, round))
+                    .max(Comparator.comparingDouble((Long d) -> world.driver(d).getRating()).thenComparing(Comparator.reverseOrder()));
+                driver.ifPresent(d -> world.addGuestEntry(host.getId(), team.getId(), d));
+            }
+        }
+    }
+
     // The team the driver is absent from: their race team, else their reserve team, else none
     private static OptionalLong absentFrom(World world, long driverId, int year, int round){
         Optional<SeatContract> race = world.raceContractOf(driverId, year, round);
@@ -146,8 +184,15 @@ public final class MidSeasonEngine {
         }
 
         Map<Long, List<OptionalLong>> lineups = new LinkedHashMap<>();
-        for(Team team : racing)
-            lineups.put(team.getId(), seats.get(team.getId()).stream().map(d -> d == null ? OptionalLong.empty() : OptionalLong.of(d)).toList());
+        java.util.Set<Long> seated = new java.util.HashSet<>();
+        seats.values().forEach(list -> list.stream().filter(java.util.Objects::nonNull).forEach(seated::add));
+        for(Team team : racing){
+            List<OptionalLong> list = new ArrayList<>(seats.get(team.getId()).stream().map(d -> d == null ? OptionalLong.empty() : OptionalLong.of(d)).toList());
+            // An endurance driver joins the first car when free this weekend
+            world.enduranceDriverOf(team.getId(), year, round).ifPresent(d ->
+                list.add(world.enduranceDriverAvailable(d, year, round) && !seated.contains(d) ? OptionalLong.of(d) : OptionalLong.empty()));
+            lineups.put(team.getId(), list);
+        }
         world.setLineups(lineups);
     }
 

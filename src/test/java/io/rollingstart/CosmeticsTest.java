@@ -162,6 +162,7 @@ public class CosmeticsTest {
         @Test void aTakenNumberMeansANewOne(){
             TestWorld w = new TestWorld();
             w.addJunior();
+            Driver spare = add(w, "Spare");   // fills the Junior seat (Formula drivers can't drop down)
             w.signFullGrid();
             w.signJuniorGrid();
             w.world.assignCarNumber(w.d(0), 7);
@@ -175,7 +176,7 @@ public class CosmeticsTest {
             w.signRace(w.d(6), w.t(2), 1);
             for(int i = 0; i < 5; i++)
                 w.signRace(w.d(7 + i), w.t(3 + i / 2), 1);
-            w.signRace(w.d(5), w.t(5), 1);
+            w.signRace(spare.getId(), w.t(5), 1);
             w.toStep(12);
             w.world.assignCarNumber(w.d(0), 7);
             List<Integer> allowed = w.world.allowedCarNumbers(w.d(6));

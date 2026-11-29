@@ -34,6 +34,10 @@ final class SaveUpgrades {
             fromFour(root, gson);
         if(version < 6)
             fromFive(root, gson);
+        if(version < 7)
+            fromSix(root, gson);
+        if(version < 8)
+            fromSeven(root);
         root.addProperty("format", WorldSave.FORMAT);
     }
 
@@ -137,6 +141,27 @@ final class SaveUpgrades {
             oldOffers.add(n);
         if(academy != null && oldOffers.equals(academy.get("offersByStyle")))
             academy.add("offersByStyle", gson.toJsonTree(Rules.defaults().academy().offersByStyle()));
+    }
+
+    // 1.2: weekends (none stored: a series races on weekends 1, 2, 3... as before), no
+    // races open to guests, and the guest rule values from today's defaults
+    private static void fromSix(JsonObject root, Gson gson){
+        JsonObject rules = root.getAsJsonObject("rules");
+        if(rules != null)
+            fillMissing(rules, gson.toJsonTree(Rules.defaults()).getAsJsonObject());
+    }
+
+    // 1.2: expansion rolls for each open place (10%, up to two a series) instead of once a
+    // series (20%, one); saves still on the old defaults move to the new ones
+    private static void fromSeven(JsonObject root){
+        JsonObject rules = root.getAsJsonObject("rules");
+        JsonObject universe = rules == null ? null : rules.getAsJsonObject("universe");
+        if(universe == null || !universe.has("expansionChance") || !universe.has("maxExpansionsPerSeries"))
+            return;
+        if(Math.abs(universe.get("expansionChance").getAsDouble() - 0.2) < 1e-9 && universe.get("maxExpansionsPerSeries").getAsInt() == 1){
+            universe.addProperty("expansionChance", 0.1);
+            universe.addProperty("maxExpansionsPerSeries", 2);
+        }
     }
 
     private static void replaceIf(JsonObject group, String key, double old, double now){

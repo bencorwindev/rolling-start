@@ -55,6 +55,7 @@ public class World {
     private final Map<Long, Season> seasons = new LinkedHashMap<>();
     private final Map<Long, OrganizationFinances> finances = new LinkedHashMap<>();
     private final Map<Long, CarNumber> carNumbers = new LinkedHashMap<>();
+    private final Map<Long, GuestEntry> guestEntries = new LinkedHashMap<>();
 
     // Derived lookups, rebuilt from the maps above (never saved)
     private record RoundKey(int season, int round, long id){}
@@ -68,6 +69,8 @@ public class World {
     private int offseasonStep;                          // 1-12 during an offseason, 0 otherwise
     private Map<Long, List<Long>> upcomingCalendars;    // set in step 5 (or setup), used by startSeason
     private Map<Long, Map<Integer, RaceLength>> upcomingRaceLengths = Map.of();   // rounds with their own length, set with the calendars
+    private Map<Long, List<Integer>> upcomingWeekends = Map.of();                  // each series' race weekends, set with the calendars
+    private Map<Long, java.util.Set<Integer>> upcomingGuestRaces = Map.of();      // weekends whose race is open to guests, set with the calendars
     private List<PlannedTeam> newTeamPlan;              // step 4: null until rolled, then the teams still to found
 
     // firstYear is the year of the first season
@@ -595,6 +598,9 @@ public class World {
                 Map<Long, Map<Integer, RaceLength>> lengths = new LinkedHashMap<>();
                 upcomingRaceLengths.forEach((id, rounds) -> { if(seriesIds.containsKey(id)) lengths.put(seriesIds.get(id), rounds); });
                 upcomingRaceLengths = upcomingCalendars == null ? Map.of() : Collections.unmodifiableMap(lengths);
+                Map<Long, List<Integer>> weekendsKept = new LinkedHashMap<>();
+                upcomingWeekends.forEach((id, list) -> { if(seriesIds.containsKey(id)) weekendsKept.put(seriesIds.get(id), list); });
+                upcomingWeekends = upcomingCalendars == null ? Map.of() : Collections.unmodifiableMap(weekendsKept);
             }
         }
         else
@@ -733,8 +739,15 @@ public class World {
             if(active < s.getMinTeams())
                 for(int i = active; i < s.getMinTeams(); i++)
                     plan.add(new PlannedTeam(s.getId(), PlannedTeam.Kind.REQUIRED));
-            else if(active < s.getMaxTeams() && rules.universe().maxExpansionsPerSeries() > 0 && dice.chance(rules.universe().expansionChance()))
-                plan.add(new PlannedTeam(s.getId(), PlannedTeam.Kind.EXPANSION));
+            else{
+                // 1.2: each open place rolls on its own, up to the per-series limit
+                int added = 0;
+                for(int open = active; open < s.getMaxTeams() && added < rules.universe().maxExpansionsPerSeries(); open++)
+                    if(dice.chance(rules.universe().expansionChance())){
+                        plan.add(new PlannedTeam(s.getId(), PlannedTeam.Kind.EXPANSION));
+                        added++;
+                    }
+            }
         }
         newTeamPlan = new ArrayList<>(plan);
         return List.copyOf(plan);
@@ -1018,7 +1031,8 @@ public class World {
         if(perCar > 1){
             // A shared car's number: the one its crew holds, else its first driver's own if free
             List<OptionalInt> shared = new ArrayList<>();
-            for(int first = 0; first < seats.size(); first += perCar){
+            int teamSeats = series(seriesId).seatsPerTeam();
+            for(int first = 0; first < teamSeats; first += perCar){
                 OptionalInt number = OptionalInt.empty();
                 for(int i = first; i < Math.min(first + perCar, seats.size()) && number.isEmpty(); i++)
                     if(seats.get(i).isPresent())
@@ -1028,6 +1042,8 @@ public class World {
                 for(int i = first; i < Math.min(first + perCar, seats.size()); i++)
                     shared.add(seats.get(i).isPresent() ? number : OptionalInt.empty());
             }
+            for(int i = teamSeats; i < seats.size(); i++)   // an endurance driver races in the first car
+                shared.add(seats.get(i).isPresent() && !shared.isEmpty() ? shared.get(0).isPresent() ? shared.get(0) : OptionalInt.empty() : OptionalInt.empty());
             return shared;
         }
         List<OptionalInt> numbers = new ArrayList<>();
@@ -1120,7 +1136,7 @@ public class World {
                 checkMove(driverId, team);
             }
             else
-                requireStep(11, "Signing a reserve contract");
+                requireStep(11, type == ContractType.ENDURANCE ? "Signing an endurance seat" : "Signing a reserve contract");
         }
         SeatContract contract = new SeatContract(seatContracts.size(), driverId, teamId, type, startSeason, startRound, endSeason, salaries, payDriver, releaseClause, subsidy);
         CareerRules career = rules.career();
@@ -1148,7 +1164,7 @@ public class World {
 
         Series teamSeries = series(team.getSeriesId());
         long minimum = minimumSalary(teamId);
-        long floor = type == ContractType.RACE ? minimum : rules.economy().minimumReserveSalary(minimum);
+        long floor = type == ContractType.RACE ? minimum : rules.economy().minimumReserveSalary(minimum);   // reserves and endurance seats
         for(long salary : contract.getSalaries())
             if(salary < floor)
                 throw new IllegalArgumentException("Salaries for this seat must be at least $" + floor);
@@ -1162,6 +1178,8 @@ public class World {
         for(SeatContract other : contractsOfDriver(driverId)){
             if(other.getType() == type || !overlaps(start, end, startOf(other), endOf(other)))
                 continue;
+            if(type == ContractType.ENDURANCE || other.getType() == ContractType.ENDURANCE)
+                continue;   // endurance seats are checked below
             long reserveTeam = type == ContractType.RESERVE ? teamId : other.getTeamId();
             long raceTeam = type == ContractType.RACE ? teamId : other.getTeamId();
             if(!reserveAllowed(reserveTeam, raceTeam))
@@ -1171,10 +1189,25 @@ public class World {
         if(type == ContractType.RACE){
             if(isBarred(driverId, teamSeries.getId()))
                 throw new IllegalArgumentException("Driver " + driverId + " is a champion barred from " + teamSeries.getName());
+            Optional<Series> above = raceSeatAbove(driverId, teamSeries);
+            if(above.isPresent())
+                throw new IllegalArgumentException("Driver " + driverId + " has raced in " + above.get().getName() + ", so can't drop down to " + teamSeries.getName());
             if(exceeds(teamSameType, start, end, teamSeries.seatsPerTeam()))
                 throw new IllegalArgumentException("Team " + teamId + " has no free race seat for that time");
             if(contract.isPayDriver() && exceeds(teamSameType.stream().filter(SeatContract::isPayDriver).toList(), start, end, 1))
                 throw new IllegalArgumentException("Team " + teamId + " already has a pay driver for that time");
+        }
+        else if(type == ContractType.ENDURANCE){
+            // Only an endurance (shared-car) team, only a driver with a main race seat in a
+            // series of single-driver cars for the whole time, at most one per team
+            if(teamSeries.getDriversPerCar() < 2)
+                throw new IllegalArgumentException(teamSeries.getName() + " doesn't share cars, so it signs no endurance seats");
+            boolean mainSeat = contractsOfDriver(driverId).stream().anyMatch(c -> c.getType() == ContractType.RACE && startOf(c) <= start && endOf(c) >= end
+                && series(team(c.getTeamId()).getSeriesId()).getDriversPerCar() == 1);
+            if(!mainSeat)
+                throw new IllegalArgumentException("Driver " + driverId + " needs a race seat in a series of single-driver cars to take an endurance seat");
+            if(exceeds(teamSameType, start, end, 1))
+                throw new IllegalArgumentException("Team " + teamId + " already has an endurance seat for that time");
         }
         else{
             if(!teamSeries.isTopTier())
@@ -1281,7 +1314,7 @@ public class World {
     // this season, not already racing for it, and any current race seat is at a lower tier
     private boolean canReplace(long driverId, Team team, int year, int round){
         Driver driver = driver(driverId);
-        if(driver.getStatus() == DriverStatus.RETIRED || isBarred(driverId, team.getSeriesId()))
+        if(driver.getStatus() == DriverStatus.RETIRED || isBarred(driverId, team.getSeriesId()) || !mayRaceIn(driverId, team.getSeriesId()))
             return false;
         if(absenceCovering(driverId, year, round).filter(a -> a.getReason().isMedical()).isPresent())
             return false;
@@ -1529,16 +1562,40 @@ public class World {
     // As above, with some races given their own length (series ID to round to length);
     // every other race uses its series' length
     public void setCalendars(Map<Long, List<Long>> calendars, Map<Long, Map<Integer, RaceLength>> raceLengths){
+        setCalendars(calendars, raceLengths, Map.of());
+    }
+
+    // As above, with each series' races on given weekends (rising, at most Season.MAX_WEEKENDS;
+    // a series left out races on weekends 1, 2, 3...). Race lengths are keyed by weekend.
+    public void setCalendars(Map<Long, List<Long>> calendars, Map<Long, Map<Integer, RaceLength>> raceLengths, Map<Long, List<Integer>> weekends){
+        setCalendars(calendars, raceLengths, weekends, Map.of());
+    }
+
+    // As above, with some races open to guest entries (series ID to the races' weekends)
+    public void setCalendars(Map<Long, List<Long>> calendars, Map<Long, Map<Integer, RaceLength>> raceLengths, Map<Long, List<Integer>> weekends,
+                             Map<Long, java.util.Set<Integer>> openToGuests){
         requireSetupOrStep(5, "Setting calendars");
+        if(openToGuests == null)
+            throw new IllegalArgumentException("Guest races must not be null");
+        for(long id : openToGuests.keySet())
+            if(series.containsKey(id) && series(id).isClass() && !openToGuests.get(id).isEmpty())
+                throw new IllegalArgumentException(series(id).getName() + " is a class; open its series' races to guests instead");
+        if(weekends == null)
+            throw new IllegalArgumentException("Weekends must not be null");
         if(series.isEmpty())
             throw new IllegalStateException("The universe needs at least one series");
         if(calendars == null || raceLengths == null)
             throw new IllegalArgumentException("Calendars must not be null");
         // Classes race in their host's races: their calendars follow the host's
         Map<Long, List<Long>> complete = new LinkedHashMap<>(calendars);
+        Map<Long, List<Integer>> allWeekends = new LinkedHashMap<>(weekends);
         for(Series s : series.values())
             if(s.isClass()){
                 List<Long> hostCalendar = calendars.get(s.getHostSeriesId().get());
+                if(weekends.containsKey(s.getId()) && !weekends.get(s.getId()).equals(weekends.get(s.getHostSeriesId().get())))
+                    throw new IllegalArgumentException(s.getName() + " is a class; it races on " + series(s.getHostSeriesId().get()).getName() + "'s weekends");
+                if(weekends.containsKey(s.getHostSeriesId().get()))
+                    allWeekends.put(s.getId(), weekends.get(s.getHostSeriesId().get()));
                 if(raceLengths.containsKey(s.getId()))
                     throw new IllegalArgumentException(s.getName() + " is a class; its races are as long as " + series(s.getHostSeriesId().get()).getName() + "'s");
                 if(hostCalendar == null)
@@ -1548,7 +1605,7 @@ public class World {
                 complete.put(s.getId(), hostCalendar);
             }
         calendars = complete;
-        Season draft = new Season(seasons.size(), upcomingYear(), calendars, Map.of(), Map.of(), raceLengths, playoffFormats(calendars.keySet()));
+        Season draft = new Season(seasons.size(), upcomingYear(), calendars, Map.of(), Map.of(), raceLengths, playoffFormats(calendars.keySet()), allWeekends, openToGuests);
         if(!draft.getCalendars().keySet().equals(series.keySet()))
             throw new IllegalArgumentException("Every series needs a calendar, and only existing series can have one");
         for(List<Long> calendar : draft.getCalendars().values())
@@ -1556,6 +1613,65 @@ public class World {
                 track(trackId);
         upcomingCalendars = draft.getCalendars();
         upcomingRaceLengths = draft.getRaceLengths();
+        upcomingWeekends = draft.getWeekends();
+        upcomingGuestRaces = draft.getGuestRaces();
+    }
+
+    public Map<Long, java.util.Set<Integer>> upcomingGuestRaces(){
+        return phase() == Phase.IN_SEASON || upcomingCalendars == null ? Map.of() : upcomingGuestRaces;
+    }
+
+    // ---------------------------------------------------------------- guest entries
+
+    // A one-off entry for the round about to run, after the lineups are set and before the
+    // race: the series' race must be open to guests; the team, from another series (not a
+    // class of this one), must have the weekend off and enter one car; the driver must be one
+    // of its race drivers, not absent and not racing anywhere else this round.
+    public GuestEntry addGuestEntry(long seriesId, long teamId, long driverId){
+        int round = requireRacingRound("Entering a guest");
+        Season season = latestSeason();
+        int year = season.getYear();
+        Series host = series(seriesId);
+        if(!season.getCalendars().containsKey(seriesId) || season.trackFor(seriesId, round).isEmpty() || !season.openToGuests(seriesId, round))
+            throw new IllegalArgumentException(host.getName() + "'s race in round " + round + " isn't open to guests");
+        if(resultBySeries.containsKey(new RoundKey(year, round, seriesId)))
+            throw new IllegalStateException(host.getName() + " round " + round + " has already run");
+        Team team = activeTeam(teamId);
+        if(hostOf(team.getSeriesId()).getId() == hostOf(seriesId).getId())
+            throw new IllegalArgumentException(team.getName() + " already races in " + host.getName());
+        if(season.getCalendars().containsKey(team.getSeriesId()) && season.trackFor(team.getSeriesId(), round).isPresent())
+            throw new IllegalArgumentException(team.getName() + "'s own series races in round " + round);
+        if(raceContractOf(driverId, year, round).filter(c -> c.getTeamId() == teamId).isEmpty())
+            throw new IllegalArgumentException("Driver " + driverId + " doesn't race for " + team.getName());
+        if(absenceCovering(driverId, year, round).isPresent())
+            throw new IllegalArgumentException("Driver " + driverId + " is absent");
+        if(lineupByDriver.containsKey(new RoundKey(year, round, driverId)))
+            throw new IllegalArgumentException("Driver " + driverId + " is already in a lineup this round");
+        for(GuestEntry other : guestEntries.values())
+            if(other.season() == year && other.round() == round && (other.teamId() == teamId || other.driverId() == driverId))
+                throw new IllegalArgumentException(other.teamId() == teamId ? team.getName() + " already has a guest entry this round" : "Driver " + driverId + " is already a guest this round");
+        GuestEntry entry = new GuestEntry(guestEntries.size(), year, round, seriesId, teamId, driverId);
+        guestEntries.put(entry.id(), entry);
+        return entry;
+    }
+
+    // A series' guest entries in a season's round
+    public List<GuestEntry> guestEntries(long seriesId, int year, int round){
+        return guestEntries.values().stream().filter(g -> g.seriesId() == seriesId && g.season() == year && g.round() == round).toList();
+    }
+
+    public Collection<GuestEntry> guestEntries(){
+        return Collections.unmodifiableCollection(guestEntries.values());
+    }
+
+    // True if the driver raced the round as a guest
+    public boolean isGuest(long driverId, int year, int round){
+        return guestEntries.values().stream().anyMatch(g -> g.driverId() == driverId && g.season() == year && g.round() == round);
+    }
+
+    // The weekend of each race in the upcoming calendars
+    public Map<Long, List<Integer>> upcomingWeekends(){
+        return phase() == Phase.IN_SEASON || upcomingCalendars == null ? Map.of() : upcomingWeekends;
     }
 
     // The calendars set for the upcoming season, if any
@@ -1629,7 +1745,7 @@ public class World {
         for(Team team : teams.values())
             if(team.getStatus() == TeamStatus.ACTIVE)
                 teamRatings.put(team.getId(), new TeamRatingSnapshot(team.getRating(), team.getTrackAdjustments()));
-        Season season = new Season(seasons.size(), year, calendars, driverRatings, teamRatings, upcomingRaceLengths, playoffFormats(calendars.keySet()));
+        Season season = new Season(seasons.size(), year, calendars, driverRatings, teamRatings, upcomingRaceLengths, playoffFormats(calendars.keySet()), upcomingWeekends, upcomingGuestRaces);
         if(series.isEmpty())
             throw new IllegalStateException("The universe needs at least one series");
         if(!season.getCalendars().keySet().equals(series.keySet()))
@@ -1651,6 +1767,8 @@ public class World {
         seasons.put(season.getId(), season);
         upcomingCalendars = null;
         upcomingRaceLengths = Map.of();
+        upcomingWeekends = Map.of();
+        upcomingGuestRaces = Map.of();
         offseasonStep = 0;
         drivers.values().forEach(this::refreshStatus);
         return season;
@@ -1730,10 +1848,16 @@ public class World {
             Series teamSeries = series(team.getSeriesId());
             if(seats == null)
                 throw new IllegalArgumentException("Team " + team.getId() + " has no lineup for round " + round);
-            if(seats.size() != teamSeries.seatsPerTeam())
-                throw new IllegalArgumentException("A " + teamSeries.getName() + " lineup needs exactly " + teamSeries.seatsPerTeam() + " seats");
+            Optional<Long> extra = enduranceDriverOf(team.getId(), year, round);
+            int expected = teamSeries.seatsPerTeam() + (extra.isPresent() ? 1 : 0);
+            if(seats.size() != expected)
+                throw new IllegalArgumentException("A " + teamSeries.getName() + " lineup needs exactly " + expected + " seats"
+                    + (extra.isPresent() ? " (its seats plus its endurance driver's)" : ""));
             Lineup lineup = new Lineup(lineups.size() + built.size(), year, round, team.getId(), seats);
-            for(long driverId : lineup.drivers()){
+            for(int seat = 0; seat < teamSeries.seatsPerTeam(); seat++){
+                if(seats.get(seat).isEmpty())
+                    continue;
+                long driverId = seats.get(seat).getAsLong();
                 activeDriver(driverId);
                 if(lineupTeamOf.put(driverId, team.getId()) != null)
                     throw new IllegalArgumentException("Driver " + driverId + " is in more than one lineup for round " + round);
@@ -1743,11 +1867,28 @@ public class World {
             }
             built.put(team.getId(), lineup);
         }
+        // Endurance seats: the driver takes it when free (main series not racing, not absent,
+        // not standing in anywhere this weekend); otherwise it stays empty
+        for(Lineup lineup : built.values()){
+            Optional<Long> extra = enduranceDriverOf(lineup.getTeamId(), year, round);
+            if(extra.isEmpty())
+                continue;
+            OptionalLong last = lineup.getSeats().get(lineup.getSeats().size() - 1);
+            boolean free = enduranceDriverAvailable(extra.get(), year, round) && !lineupTeamOf.containsKey(extra.get());
+            if(!last.equals(free ? OptionalLong.of(extra.get()) : OptionalLong.empty()))
+                throw new IllegalArgumentException(free ? "Driver " + extra.get() + " is free this weekend, so they join the team's first car"
+                    : "The endurance seat is empty this weekend: driver " + extra.get() + " races elsewhere or is absent");
+            if(free)
+                lineupTeamOf.put(extra.get(), lineup.getTeamId());
+        }
 
         for(Lineup lineup : built.values()){
             long teamId = lineup.getTeamId();
             Team team = team(teamId);
+            Optional<Long> extra = enduranceDriverOf(teamId, year, round);
             for(long driverId : lineup.drivers()){
+                if(extra.isPresent() && extra.get() == driverId)
+                    continue;
                 Optional<Absence> absence = absenceCovering(driverId, year, round);
                 if(absence.isPresent() && absence.get().getReason().isMedical())
                     throw new IllegalArgumentException("Driver " + driverId + " is absent (" + absence.get().getReason().getDisplayName() + ")");
@@ -1779,7 +1920,8 @@ public class World {
                 if(!excused && !lineup.contains(driverId))
                     throw new IllegalArgumentException("Driver " + driverId + " is under contract and available, so they must race");
             }
-            checkStandInOrder(lineup, team, contracted, standingInFor, year, round);
+            Lineup mainSeats = extra.isEmpty() ? lineup : new Lineup(lineup.getId(), year, round, teamId, lineup.getSeats().subList(0, series(team.getSeriesId()).seatsPerTeam()));
+            checkStandInOrder(mainSeats, team, contracted, standingInFor, year, round);
         }
 
         for(Absence absence : absences.values())
@@ -1846,6 +1988,8 @@ public class World {
             for(long driverId : lineup.drivers())
                 lineupDrivers.put(driverId, team.getId());
         }
+        for(GuestEntry guest : guestEntries(seriesId, year, round))
+            lineupDrivers.put(guest.driverId(), guest.teamId());
         List<Integer> stageEnds = Series.stageEndLaps(raceSeries.getStages(), totalLaps);
         RaceResult result = new RaceResult(raceResults.size(), year, round, seriesId, track.getId(), scoring.getId(), totalLaps, stageEnds, entries);
         Map<Long, Integer> stagePointsDue = stageEnds.isEmpty() ? Map.of() : checkStages(result, scoring);
@@ -1858,6 +2002,7 @@ public class World {
 
         RaceRules raceRules = rules.race();
         TrackType type = track.getTrackType();
+        java.util.Set<Long> bumped = bumpedDrivers(result, raceSeries);
         for(RaceEntry entry : result.getEntries()){
             long driverId = entry.driverId();
             double driverRating = season.startingDriverRating(driverId).orElseThrow(() -> new IllegalStateException("Driver " + driverId + " has no starting rating"));
@@ -1867,9 +2012,9 @@ public class World {
                 throw new IllegalArgumentException("Driver " + driverId + "'s entry must use the season's starting ratings and this track type's adjustments");
             if(!raceRules.isValidRoll(entry.qualifyingRoll()))
                 throw new IllegalArgumentException("Qualifying rolls must be between 1 and " + raceRules.dieSides());
-            boolean dnq = raceRules.isDnq(entry.qualifyingRoll());
+            boolean dnq = raceRules.isDnq(entry.qualifyingRoll()) || bumped.contains(driverId);
             if(dnq != (entry.status() == FinishStatus.DNQ))
-                throw new IllegalArgumentException("Driver " + driverId + "'s qualifying roll " + (dnq ? "is" : "is not") + " a DNQ");
+                throw new IllegalArgumentException("Driver " + driverId + (raceRules.isDnq(entry.qualifyingRoll()) ? "'s qualifying roll is a DNQ" : bumped.contains(driverId) ? " is too slow to make the grid" : "'s qualifying roll is not a DNQ"));
             double effective = carEffectiveRating(result, entry);
             if(!scoreMatches(entry.qualifyingScore(), entry.qualifyingRoll() * effective))
                 throw new IllegalArgumentException("Driver " + driverId + "'s qualifying score must be roll × effective rating");
@@ -1971,11 +2116,59 @@ public class World {
         return stagePoints;
     }
 
+    // With guests, more cars may enter than the normal grid (cars per team × maximum teams):
+    // the slowest qualifiers who didn't roll a DNQ miss the race. Ties at the cut follow the
+    // stored grid (a drawn order); the crews of bumped cars are all out.
+    private java.util.Set<Long> bumpedDrivers(RaceResult result, Series raceSeries){
+        int cap = raceSeries.getCarsPerTeam() * raceSeries.getMaxTeams();
+        List<RaceEntry> qualifiers = result.carLeads().stream()
+            .filter(e -> rules.race().isValidRoll(e.qualifyingRoll()) && !rules.race().isDnq(e.qualifyingRoll())).toList();   // bad rolls are reported below
+        java.util.Set<Long> bumped = new java.util.HashSet<>();
+        if(qualifiers.size() <= cap)
+            return bumped;
+        List<RaceEntry> out = qualifiers.stream().filter(e -> e.status() == FinishStatus.DNQ).toList();
+        List<RaceEntry> in = qualifiers.stream().filter(e -> e.status() != FinishStatus.DNQ).toList();
+        if(out.size() != qualifiers.size() - cap)
+            throw new IllegalArgumentException("With " + qualifiers.size() + " cars for " + cap + " places, the slowest " + (qualifiers.size() - cap) + " miss the race");
+        double slowestIn = in.stream().mapToDouble(RaceEntry::qualifyingScore).min().orElse(Double.MAX_VALUE);
+        for(RaceEntry e : out){
+            if(e.qualifyingScore() > slowestIn + 1e-9)
+                throw new IllegalArgumentException("Driver " + e.driverId() + " qualified fast enough to start");
+            result.crewOf(e).forEach(member -> bumped.add(member.driverId()));
+        }
+        return bumped;
+    }
+
+    // A team's endurance driver this round, if it has signed one
+    public Optional<Long> enduranceDriverOf(long teamId, int year, int round){
+        return contractsOfTeam(teamId).stream().filter(c -> c.getType() == ContractType.ENDURANCE && c.isActiveIn(year, round)).map(SeatContract::getDriverId).findFirst();
+    }
+
+    // Free for an endurance seat this round: not absent, and their main series isn't racing
+    public boolean enduranceDriverAvailable(long driverId, int year, int round){
+        if(absenceCovering(driverId, year, round).isPresent())
+            return false;
+        Optional<SeatContract> main = raceContractOf(driverId, year, round);
+        return main.isEmpty() || latestSeason().trackFor(team(main.get().getTeamId()).getSeriesId(), round).isEmpty()
+            || !latestSeason().getCalendars().containsKey(team(main.get().getTeamId()).getSeriesId());
+    }
+
+    // The car a lineup seat belongs to: car k takes seats (k-1)·D to k·D-1; an endurance
+    // driver's extra seat (after the team's seats) joins the first car
+    public static int carOfSeat(int seat, Series series){
+        return seat >= series.seatsPerTeam() ? 1 : seat / series.getDriversPerCar() + 1;
+    }
+
     // Shared cars: each car's crew is the drivers in its seats of the team's lineup, in order
     // (car k takes seats (k-1)·D to k·D-1); without shared cars every entry is car 0
     private void checkCars(RaceResult result, Series raceSeries, int year, int round){
         int perCar = raceSeries.getDriversPerCar();
         for(RaceEntry entry : result.getEntries()){
+            if(isGuest(entry.driverId(), year, round)){
+                if(entry.car() != 0)
+                    throw new IllegalArgumentException("A guest drives a car of their own");
+                continue;
+            }
             if(perCar == 1){
                 if(entry.car() != 0)
                     throw new IllegalArgumentException(raceSeries.getName() + " has one driver per car");
@@ -1986,8 +2179,8 @@ public class World {
             for(int i = 0; i < seats.size(); i++)
                 if(seats.get(i).isPresent() && seats.get(i).getAsLong() == entry.driverId())
                     seat = i;
-            if(entry.car() != seat / perCar + 1)
-                throw new IllegalArgumentException("Driver " + entry.driverId() + " is in car " + (seat / perCar + 1) + " of their team");
+            if(entry.car() != carOfSeat(seat, raceSeries))
+                throw new IllegalArgumentException("Driver " + entry.driverId() + " is in car " + carOfSeat(seat, raceSeries) + " of their team");
         }
     }
 
@@ -2240,6 +2433,25 @@ public class World {
         return count;
     }
 
+    // 1.2: once a driver has held a race seat at a tier of a pyramid, they never sign a race
+    // seat at a lower tier of that pyramid (other pyramids are open; stand-in starts, guest
+    // entries and endurance seats don't count). Contracts already held stand.
+    public boolean mayRaceIn(long driverId, long seriesId){
+        Series target = series(seriesId);
+        return raceSeatAbove(driverId, target).isEmpty();
+    }
+
+    private Optional<Series> raceSeatAbove(long driverId, Series target){
+        for(SeatContract c : contractsOfDriver(driverId)){
+            if(c.getType() != ContractType.RACE)
+                continue;
+            Series held = series(team(c.getTeamId()).getSeriesId());
+            if(held.getPyramidId() == target.getPyramidId() && held.getTier() < target.getTier())
+                return Optional.of(held);
+        }
+        return Optional.empty();
+    }
+
     // A champion of a tier-2 or lower series is barred from that tier and every lower tier of the same pyramid
     public boolean isBarred(long driverId, long seriesId){
         Series target = series(seriesId);
@@ -2355,7 +2567,7 @@ public class World {
             return 0;
         int races = season.raceCount(seriesId);
         int covered = 0;
-        for(int round = 1; round <= races; round++)
+        for(int round : season.weekendsFor(seriesId))   // the series' race weekends
             if(contract.isActiveIn(year, round))
                 covered++;
         return java.math.BigDecimal.valueOf(amount).multiply(java.math.BigDecimal.valueOf(covered))
@@ -2553,13 +2765,15 @@ public class World {
             r.getEntries().stream().map(World::entrySave).toList(), r.getStageEndLaps())).toList();
         List<WorldSave.SeasonSave> seasonSaves = seasons.values().stream().map(World::seasonSave).toList();
         List<WorldSave.CalendarSave> upcoming = upcomingCalendars == null ? null
-            : upcomingCalendars.entrySet().stream().map(c -> new WorldSave.CalendarSave(c.getKey(), c.getValue())).toList();
+            : upcomingCalendars.entrySet().stream().map(c -> new WorldSave.CalendarSave(c.getKey(), c.getValue(), upcomingWeekends.get(c.getKey()),
+                List.copyOf(upcomingGuestRaces.getOrDefault(c.getKey(), java.util.Set.of())))).toList();
         List<WorldSave.RaceLengthSave> upcomingLengths = upcomingCalendars == null ? null : lengthSaves(upcomingRaceLengths);
         List<OrganizationFinances> financeSaves = List.copyOf(finances.values());
         List<WorldSave.CarNumberSave> numberSaves = carNumbers.values().stream().map(n -> new WorldSave.CarNumberSave(
             n.getId(), n.getSeason(), n.getSeriesId(), n.getDriverId(), n.getNumber())).toList();
         return new WorldSave(WorldSave.FORMAT, firstYear, rules, offseasonStep, upcoming, upcomingLengths, newTeamPlan == null ? null : List.copyOf(newTeamPlan), financeSaves, pyramidSaves, scoringSaves, seriesSaves, trackSaves, organizationSaves,
-            teamSaves, driverSaves, contractSaves, academySaves, absenceSaves, lineupSaves, resultSaves, seasonSaves, numberSaves);
+            teamSaves, driverSaves, contractSaves, academySaves, absenceSaves, lineupSaves, resultSaves, seasonSaves, numberSaves,
+            guestEntries.values().stream().map(g -> new WorldSave.GuestEntrySave(g.id(), g.season(), g.round(), g.seriesId(), g.teamId(), g.driverId())).toList());
     }
 
     private static WorldSave.RaceEntrySave entrySave(RaceEntry e){
@@ -2577,7 +2791,7 @@ public class World {
 
     private static WorldSave.SeasonSave seasonSave(Season s){
         List<WorldSave.CalendarSave> calendars = s.getCalendars().entrySet().stream()
-            .map(c -> new WorldSave.CalendarSave(c.getKey(), c.getValue())).toList();
+            .map(c -> new WorldSave.CalendarSave(c.getKey(), c.getValue(), s.weekendsFor(c.getKey()), List.copyOf(s.getGuestRaces().getOrDefault(c.getKey(), java.util.Set.of())))).toList();
         List<WorldSave.DriverRatingSave> driverRatings = s.getDriverRatings().entrySet().stream()
             .map(r -> new WorldSave.DriverRatingSave(r.getKey(), r.getValue())).toList();
         List<WorldSave.TeamRatingSave> teamRatings = s.getTeamRatings().entrySet().stream()
@@ -2767,10 +2981,16 @@ public class World {
             if(!seasons.isEmpty() && !latestSeason().isClosed())
                 throw new IllegalArgumentException("Season " + latestSeason().getYear() + " must close before the next one starts");
             Map<Long, List<Long>> calendars = new LinkedHashMap<>();
+            Map<Long, List<Integer>> weekends = new LinkedHashMap<>();
+            Map<Long, java.util.Set<Integer>> guests = new LinkedHashMap<>();
             for(WorldSave.CalendarSave c : s.calendars()){
                 series(c.seriesId());
                 c.trackIds().forEach(this::track);
                 calendars.put(c.seriesId(), c.trackIds());
+                if(c.weekends() != null)
+                    weekends.put(c.seriesId(), c.weekends());
+                if(c.openToGuests() != null)
+                    guests.put(c.seriesId(), java.util.Set.copyOf(c.openToGuests()));
             }
             Map<Long, Double> driverRatings = new LinkedHashMap<>();
             for(WorldSave.DriverRatingSave r : s.driverRatings())
@@ -2783,7 +3003,7 @@ public class World {
                 for(WorldSave.PlayoffSave p : s.playoffs())
                     playoffs.put(p.seriesId(), new PlayoffFormat(p.format().qualifiers(), p.format().rounds(), p.format().finalRaces(), p.format().finalRule(),
                         p.format().winPoints(), p.format().stageWinPoints(), p.format().seedBonus()));
-            Season season = new Season(s.id(), s.year(), calendars, driverRatings, teamRatings, loadLengths(s.raceLengths()), playoffs);
+            Season season = new Season(s.id(), s.year(), calendars, driverRatings, teamRatings, loadLengths(s.raceLengths()), playoffs, weekends, guests);
             if(s.finalStandings() != null){
                 Map<Long, SeriesStandings> standings = new LinkedHashMap<>();
                 for(WorldSave.StandingsSave table : s.finalStandings())
@@ -2810,13 +3030,22 @@ public class World {
             if(phase() == Phase.IN_SEASON)
                 throw new IllegalArgumentException("A season in progress can't have upcoming calendars");
             Map<Long, List<Long>> calendars = new LinkedHashMap<>();
+            Map<Long, List<Integer>> weekends = new LinkedHashMap<>();
+            Map<Long, java.util.Set<Integer>> guests = new LinkedHashMap<>();
             for(WorldSave.CalendarSave c : save.upcomingCalendars()){
                 series(c.seriesId());
                 c.trackIds().forEach(this::track);
                 calendars.put(c.seriesId(), List.copyOf(c.trackIds()));
+                if(c.weekends() != null)
+                    weekends.put(c.seriesId(), c.weekends());
+                if(c.openToGuests() != null)
+                    guests.put(c.seriesId(), java.util.Set.copyOf(c.openToGuests()));
             }
             upcomingCalendars = Collections.unmodifiableMap(calendars);
-            upcomingRaceLengths = new Season(seasons.size(), upcomingYear(), upcomingCalendars, Map.of(), Map.of(), loadLengths(save.upcomingRaceLengths())).getRaceLengths();
+            Season draft = new Season(seasons.size(), upcomingYear(), upcomingCalendars, Map.of(), Map.of(), loadLengths(save.upcomingRaceLengths()), Map.of(), weekends, guests);
+            upcomingRaceLengths = draft.getRaceLengths();
+            upcomingWeekends = draft.getWeekends();
+            upcomingGuestRaces = draft.getGuestRaces();
         }
         if(save.newTeamPlan() != null){
             if(offseasonStep != 4)
@@ -2837,6 +3066,14 @@ public class World {
                     if(other.getSeason() == n.season() && other.getSeriesId() == n.seriesId() && (other.getNumber() == n.number() || other.getDriverId() == n.driverId()))
                         throw new IllegalArgumentException("Car number " + n.number() + " clashes in series " + n.seriesId() + " for " + n.season());
                 carNumbers.put(n.id(), new CarNumber(n.id(), n.season(), n.seriesId(), n.driverId(), n.number()));
+            }
+        if(save.guestEntries() != null)
+            for(WorldSave.GuestEntrySave g : save.guestEntries()){
+                checkSavedId(g.id(), guestEntries.size(), "guest entry");
+                series(g.seriesId());
+                team(g.teamId());
+                driver(g.driverId());
+                guestEntries.put(g.id(), new GuestEntry(g.id(), g.season(), g.round(), g.seriesId(), g.teamId(), g.driverId()));
             }
         drivers.values().forEach(this::refreshStatus);
     }
@@ -3045,6 +3282,12 @@ public class World {
     public Optional<Lineup> lineupOf(long teamId, int season, int round){
         team(teamId);
         return Optional.ofNullable(lineupByTeam.get(new RoundKey(season, round, teamId)));
+    }
+
+    // The lineup a driver is in for a round, if any
+    public Optional<Lineup> lineupOfDriver(long driverId, int season, int round){
+        driver(driverId);
+        return Optional.ofNullable(lineupByDriver.get(new RoundKey(season, round, driverId)));
     }
 
     // A series' results for one season, in round order

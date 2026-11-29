@@ -94,6 +94,8 @@ final class BrowseViews {
         view.put("retired", driver.getStatus() == DriverStatus.RETIRED ? driver.getRetiredSeason() : null);
         view.put("raceTeam", world.raceContractOf(driverId, year, round).map(c -> teamLink(world, c.getTeamId())).orElse(null));
         view.put("reserveTeam", world.reserveContractOf(driverId, year, round).map(c -> teamLink(world, c.getTeamId())).orElse(null));
+        view.put("enduranceTeam", world.contractsOfDriver(driverId).stream().filter(c -> c.getType() == ContractType.ENDURANCE && c.isActiveIn(year, round))
+            .findFirst().map(c -> teamLink(world, c.getTeamId())).orElse(null));
         view.put("academy", world.academyOf(driverId, year).map(a -> orgLink(world, a.getOrganizationId())).orElse(null));
         double hof = io.rollingstart.engine.HallOfFame.pointsOf(world, driverId);
         view.put("hallOfFamePoints", hof);
@@ -138,7 +140,7 @@ final class BrowseViews {
         List<Map<String, Object>> contracts = new ArrayList<>();
         for(SeatContract c : world.contractsOfDriver(driverId)){
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("type", c.getType() == ContractType.RACE ? "Race" : "Reserve");
+            row.put("type", c.getType().getDisplayName());
             row.put("team", teamLink(world, c.getTeamId(), c.getStartSeason()));
             row.put("from", c.getStartSeason() + (c.getStartRound() > 1 ? " (round " + c.getStartRound() + ")" : ""));
             row.put("to", c.isTerminated() ? c.getTerminatedSeason() + " (" + c.getEndReason().get().getDisplayName().toLowerCase(Locale.ROOT) + ")" : String.valueOf(c.getEndSeason()));
