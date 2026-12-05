@@ -48,11 +48,14 @@ public final class MidSeasonMarket {
         for(Team team : List.copyOf(world.teams())){
             if(team.getStatus() != io.rollingstart.TeamStatus.ACTIVE || world.droppedThisSeason(team.getId()))
                 continue;
+            io.rollingstart.Season season = world.currentSeason().get();
+            if(season.trackFor(team.getSeriesId(), round).isEmpty())
+                continue;   // only before the team's own races
             List<SeatContract> atRisk = world.contractsOfTeam(team.getId()).stream()
                 .filter(c -> c.isActiveIn(year, round) && world.atRiskOfDrop(c.getId())).toList();
             if(atRisk.isEmpty())
                 continue;
-            double chance = rules.dropChance() * (hasPipeline(world, team) ? 1 : rules.noPipelineFactor());
+            double chance = rules.dropChancePerRace(season.raceCount(team.getSeriesId())) * (hasPipeline(world, team) ? 1 : rules.noPipelineFactor());
             for(SeatContract contract : atRisk)
                 if(chance > 0 && dice.chance(chance)){
                     world.terminateContract(contract.getId(), ContractEndReason.DROPPED);

@@ -1,36 +1,104 @@
 package io.rollingstart;
 
+import java.util.ArrayList;
+import java.util.List;
+
 // A circuit. Its length and type determine its lap time (speeds per type live
 // in Rules). Tracks can be fictional; home races (track country = driver or team
-// nationality) are cosmetic only. Tracks are never removed: an unused track
-// simply stops appearing on calendars.
+// nationality) are cosmetic only.
+//
+// 1.3: a track can be renamed and reconfigured (country, type, length) between seasons.
+// Earlier names and layouts are kept with the last season they were used in, so past
+// races keep the track as it was; changes in setup simply replace them. A track that has
+// never been on a calendar can be removed.
 public class Track {
     private final long id;
-    private final String name;
-    private final Nationality country;
-    private final TrackType trackType;
-    private final int lengthMetres;
+    private final NameHistory name;
+    private Layout current;
+    private final List<EarlierLayout> earlier = new ArrayList<>();   // oldest first
+
+    // A track's configuration
+    public record Layout(Nationality country, TrackType trackType, int lengthMetres) {
+        public Layout {
+            if(country == null)
+                throw new IllegalArgumentException("Country must not be null");
+            if(trackType == null)
+                throw new IllegalArgumentException("Track type must not be null");
+            if(lengthMetres < 1)
+                throw new IllegalArgumentException("Length must be at least 1 metre");
+        }
+    }
+
+    // A configuration and the last season it was used in
+    public record EarlierLayout(int lastSeason, Nationality country, TrackType trackType, int lengthMetres) {
+        Layout layout(){
+            return new Layout(country, trackType, lengthMetres);
+        }
+    }
 
     // Length is stored in metres; inputs in km go through Distances.kmToMetres
     Track(long id, String name, Nationality country, TrackType trackType, int lengthMetres){
         this.id = id;
-        if(name == null || name.isEmpty())
-            throw new IllegalArgumentException("Name must not be empty");
-        this.name = name;
-        if(country == null)
-            throw new IllegalArgumentException("Country must not be null");
-        this.country = country;
-        if(trackType == null)
-            throw new IllegalArgumentException("Track type must not be null");
-        this.trackType = trackType;
-        if(lengthMetres < 1)
-            throw new IllegalArgumentException("Length must be at least 1 metre");
-        this.lengthMetres = lengthMetres;
+        this.name = new NameHistory(name);
+        this.current = new Layout(country, trackType, lengthMetres);
+    }
+
+    void rename(String newName, Integer lastSeason){
+        name.rename(newName, lastSeason);
+    }
+
+    // lastSeason is the final season of the old layout, or null to replace it outright (setup).
+    // Changing twice before a season replaces the newer layout; changing back drops it.
+    void changeLayout(Layout layout, Integer lastSeason){
+        if(layout == null)
+            throw new IllegalArgumentException("Layout must not be null");
+        if(layout.equals(current))
+            throw new IllegalArgumentException(getName() + " already has that country, type and length");
+        EarlierLayout last = earlier.isEmpty() ? null : earlier.get(earlier.size() - 1);
+        if(lastSeason != null && last != null && last.lastSeason() == lastSeason && last.layout().equals(layout))
+            earlier.remove(earlier.size() - 1);
+        else if(lastSeason != null && (last == null || last.lastSeason() < lastSeason))
+            earlier.add(new EarlierLayout(lastSeason, current.country(), current.trackType(), current.lengthMetres()));
+        current = layout;
+    }
+
+    // 1.3: what the track is built for (a circuit unless set otherwise); see Discipline.racesAt
+    private Discipline discipline = Discipline.CAR;
+
+    void changeDiscipline(Discipline discipline){
+        this.discipline = Discipline.orCar(discipline);
+    }
+
+    public Discipline getDiscipline(){
+        return discipline;
+    }
+
+    // Loading
+    void restoreHistory(List<EarlierName> names, List<EarlierLayout> layouts){
+        name.restore(names);
+        earlier.clear();
+        int previous = Integer.MIN_VALUE;
+        for(EarlierLayout e : layouts == null ? List.<EarlierLayout>of() : layouts){
+            if(e.lastSeason() <= previous)
+                throw new IllegalArgumentException("Earlier layouts must be in order of season");
+            e.layout();   // checked
+            previous = e.lastSeason();
+            earlier.add(e);
+        }
+    }
+
+    // The layout used in a season: the earliest earlier layout still in use then, else the current one
+    public Layout layout(int season){
+        for(EarlierLayout e : earlier)
+            if(season <= e.lastSeason())
+                return e.layout();
+        return current;
     }
 
     @Override
     public String toString(){
-        return name + " (ID: " + id + ", " + country.getDisplayName() + ", " + trackType + ", " + Distances.formatKm(lengthMetres) + ")";
+        return getName() + " (ID: " + id + ", " + current.country().getDisplayName() + ", " + current.trackType() + ", " + Distances.formatKm(current.lengthMetres())
+            + (discipline == Discipline.CAR ? "" : ", " + discipline.getTrackName()) + ")";
     }
 
     @Override
@@ -45,20 +113,38 @@ public class Track {
         return Long.hashCode(id);
     }
 
-    // Accessor methods below
+    // Accessor methods below; without a season they give the current name and layout
     public long getId(){
         return id;
     }
     public String getName(){
-        return name;
+        return name.current();
+    }
+    public String getName(int season){
+        return name.in(season);
+    }
+    public List<EarlierName> getEarlierNames(){
+        return name.earlier();
+    }
+    public List<EarlierLayout> getEarlierLayouts(){
+        return List.copyOf(earlier);
     }
     public Nationality getCountry(){
-        return country;
+        return current.country();
     }
     public TrackType getTrackType(){
-        return trackType;
+        return current.trackType();
     }
     public int getLengthMetres(){
-        return lengthMetres;
+        return current.lengthMetres();
+    }
+    public Nationality getCountry(int season){
+        return layout(season).country();
+    }
+    public TrackType getTrackType(int season){
+        return layout(season).trackType();
+    }
+    public int getLengthMetres(int season){
+        return layout(season).lengthMetres();
     }
 }

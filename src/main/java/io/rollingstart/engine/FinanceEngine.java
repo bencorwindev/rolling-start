@@ -53,7 +53,7 @@ public final class FinanceEngine {
         for(Organization organization : List.copyOf(world.organizations())){
             if(!organization.isActive() || organization.getBalance() >= -world.organizationDebtThreshold(organization.getId()))
                 continue;
-            boolean alreadyCut = world.teamsOf(organization.getId()).stream().anyMatch(t -> t.getStatus() == TeamStatus.FOLDED && t.getFoldedSeason() == closed);
+            boolean alreadyCut = world.cutThisOffseason(organization.getId());
             if(alreadyCut)
                 continue;
             Map<Long, Long> nets = new HashMap<>();
@@ -76,7 +76,7 @@ public final class FinanceEngine {
         for(Organization organization : List.copyOf(world.organizations())){
             if(!organization.isActive() || organization.getLastStyleChangeSeason() == closed + 1 || organization.getFoundedSeason() > closed)
                 continue;
-            boolean afterCut = world.teamsOf(organization.getId()).stream().anyMatch(t -> t.getStatus() == TeamStatus.FOLDED && t.getFoldedSeason() == closed);
+            boolean afterCut = world.cutThisOffseason(organization.getId());
             boolean oneTeamLeft = world.activeTeamsOf(organization.getId()).size() == 1;
             double chance = rules.styleChangeBase() + (afterCut ? rules.styleChangeAfterCut() : 0)
                 + rules.styleChangePerDebtSeason() * debtStreak(world, organization.getId())

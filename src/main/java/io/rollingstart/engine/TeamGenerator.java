@@ -70,6 +70,59 @@ public final class TeamGenerator {
 
     // During setup: a starting team with the user's details; its rating (clustered around
     // the usual center), car specialties and any new organization's style and balance are rolled
+    // 1.3: the same team (name, nationality, organization) in other series, each with its own
+    // rolled rating and car; every series is checked for room before any team is founded
+    public List<Team> copyStartingTeam(World world, long teamId, List<Long> seriesIds){
+        Team source = world.team(teamId);
+        if(seriesIds == null || seriesIds.isEmpty())
+            throw new IllegalArgumentException("Choose at least one series");
+        if(new java.util.HashSet<>(seriesIds).size() != seriesIds.size())
+            throw new IllegalArgumentException("A series is listed twice");
+        for(long seriesId : seriesIds){
+            Series series = world.series(seriesId);
+            if(seriesId == source.getSeriesId())
+                throw new IllegalArgumentException(source.getName() + " already races in " + series.getName());
+            if(world.activeTeamsIn(seriesId).size() >= series.getMaxTeams())
+                throw new IllegalStateException(series.getName() + " already has its maximum of " + series.getMaxTeams() + " teams");
+        }
+        List<Team> copies = new java.util.ArrayList<>();
+        for(long seriesId : seriesIds)
+            copies.add(foundStartingTeam(world, seriesId, TeamDetails.existing(source.getName(), source.getNationality(), source.getOrganizationId())));
+        return List.copyOf(copies);
+    }
+
+    // 1.3: up to the series' free places of starting teams with everything rolled: a random
+    // nationality, a surname from it for "<name> Racing" and its own new "<name> Motorsport"
+    // organization, never repeating a team or organization name already in the universe
+    public List<Team> randomStartingTeams(World world, long seriesId, int count, NameGenerator names){
+        Objects.requireNonNull(names, "Name generator must not be null");
+        Series series = world.series(seriesId);
+        int room = series.getMaxTeams() - world.activeTeamsIn(seriesId).size();
+        if(count < 1)
+            throw new IllegalArgumentException("Add at least one team");
+        if(count > room)
+            throw new IllegalStateException(series.getName() + " has room for " + room + (room == 1 ? " more team" : " more teams"));
+        java.util.Set<String> used = new java.util.HashSet<>();
+        world.teams().forEach(t -> used.add(t.getName()));
+        world.organizations().forEach(o -> used.add(o.getName()));
+        Nationality[] all = Nationality.values();
+        List<Team> teams = new ArrayList<>();
+        for(int i = 0; i < count; i++){
+            Nationality country = all[dice.roll(all.length) - 1];
+            String[] parts = names.name(country, false, dice).split(" ");
+            String family = parts[parts.length - 1];
+            String team = family + " Racing", organization = family + " Motorsport";
+            for(int n = 2; used.contains(team) || used.contains(organization); n++){
+                team = family + " Racing " + n;
+                organization = family + " Motorsport " + n;
+            }
+            used.add(team);
+            used.add(organization);
+            teams.add(foundStartingTeam(world, seriesId, TeamDetails.withNewOrganization(team, country, organization)));
+        }
+        return List.copyOf(teams);
+    }
+
     public Team foundStartingTeam(World world, long seriesId, TeamDetails details){
         if(world.phase() != World.Phase.SETUP)
             throw new IllegalStateException("Starting teams are founded during setup");

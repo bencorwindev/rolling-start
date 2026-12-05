@@ -136,15 +136,17 @@ public class MarketTest {
     }
 
     @Nested class WorldRules {
-        @Test void tierOneDriversOnlyMoveSideways(){
+        // 1.3: no sideways moves under contract; they wait for the contract to end
+        @Test void contractedDriversDontMoveSideways(){
             TestWorld w = new TestWorld();
             SeatContract long_ = sign(w, w.d(0), w.t(0), 4);
             for(int i = 1; i < 6; i++)
                 sign(w, w.d(i), w.t(i / 2), 1);
             closed(w);
             w.toStep(10);
-            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.terminateContract(long_.getId(), ContractEndReason.PROMOTED));
-            assertTrue(e.getMessage().startsWith("Driver 0 can't move"), e.getMessage());
+            w.world.terminateContract(long_.getId(), ContractEndReason.PROMOTED);
+            Exception e = assertThrows(IllegalArgumentException.class, () -> sign(w, w.d(0), w.t(1), 1));
+            assertEquals("Driver 0 left a seat in Formula to move, so can only sign a step up from it", e.getMessage());
         }
         @Test void moversOnlyGoUp(){
             TestWorld w = new TestWorld();
@@ -156,7 +158,7 @@ public class MarketTest {
             w.toStep(10);
             SeatContract junior = w.world.raceContractOf(w.d(6), YEAR + 1, 1).get();
             w.world.terminateContract(junior.getId(), ContractEndReason.PROMOTED);
-            assertThrows(IllegalArgumentException.class, () -> sign(w, w.d(6), w.t(4), 1));   // same tier, not eligible to move sideways
+            assertThrows(IllegalArgumentException.class, () -> sign(w, w.d(6), w.t(4), 1));   // same tier: not a step up
             assertDoesNotThrow(() -> sign(w, w.d(6), w.t(0), 1));
         }
         @Test void injuredFreeAgentsWithinTenPercent(){

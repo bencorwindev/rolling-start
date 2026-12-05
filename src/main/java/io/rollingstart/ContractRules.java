@@ -67,7 +67,7 @@ public record ContractRules(
     public static ContractRules defaults(){
         return new ContractRules(
             0.5, 0.5,
-            0.60, 0.75, 0.10, 0.30, 0.10, 32, 0.10, 0.05, 0.95,
+            0.78, 0.75, 0.10, 0.30, 0.10, 32, 0.10, 0.05, 0.95,   // 1.3: reSignBase 0.78 (was 0.60)
             0.10, 0.40, 3, 0.40,
             List.of(new LengthBand(0, 1, 2), new LengthBand(23, 2, 3), new LengthBand(30, 1, 2), new LengthBand(34, 1, 1)),
             0.3, 1,

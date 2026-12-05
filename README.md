@@ -75,7 +75,7 @@ Download `rolling-start-<version>.jar` from this repository's **Releases** page.
 Open a terminal in the folder where you saved the jar and run:
 
 ```
-java -jar rolling-start-1.2.0.jar
+java -jar rolling-start-1.3.0.jar
 ```
 
 (Use the version number of the file you downloaded.)

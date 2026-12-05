@@ -137,6 +137,7 @@ tr.cut td { border-top: 2px dashed var(--accent); }
 .cal-row span { flex: 1; }
 .cal-row .race-length { flex: 0 0 auto; display: flex; gap: 4px; }
 .cal-row label.guest { flex: 0 0 auto; font-size: .8rem; color: var(--muted); }
+.cal-row input.race-name { flex: 0 1 14em; min-width: 8em; }
 .weekends { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
 .weekend { display: flex; gap: 8px; align-items: baseline; background: var(--panel-2); border-radius: 4px; padding: 4px 8px; font-size: .9rem; }
 .weekend b { font-family: var(--display); min-width: 1.8em; color: var(--muted); }
@@ -148,6 +149,7 @@ tr.cut td { border-top: 2px dashed var(--accent); }
   main { padding: 24px 16px 60px; }
   h1 { font-size: 1.8rem; }
   .name { display: none; }
+  .cal-row { flex-wrap: wrap; }
 }
 
 /* Navigation and browsing */

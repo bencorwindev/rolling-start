@@ -171,11 +171,51 @@ public class GameServerTest {
         assertTrue(universe.get("drivers").getAsInt() >= 6);
         assertFalse(universe.get("canAddTeams").getAsBoolean());
         assertEquals(400, call("/api/setup/team", "{\"seriesId\":0,\"name\":\"Late\",\"nationality\":\"GBR\",\"organizationName\":\"Late\"}", server.token()).statusCode());
-        assertEquals(400, call("/api/universe/track", "{\"name\":\"Late\",\"country\":\"CAN\",\"type\":\"ROAD\",\"lengthMetres\":5000}", server.token()).statusCode());
+        universe = post("/universe/track", "{\"name\":\"Late\",\"country\":\"CAN\",\"type\":\"ROAD\",\"lengthMetres\":5000}");   // tracks stay open
+        long late = universe.getAsJsonArray("tracks").get(universe.getAsJsonArray("tracks").size() - 1).getAsJsonObject().get("id").getAsLong();
+        universe = post("/universe/edit-track", "{\"trackId\":" + late + ",\"name\":\"Late Park\",\"country\":\"USA\",\"type\":\"OVAL\",\"lengthMetres\":2400}");   // 1.3
+        JsonObject lateTrack = universe.getAsJsonArray("tracks").get(universe.getAsJsonArray("tracks").size() - 1).getAsJsonObject();
+        assertEquals("Late Park", lateTrack.get("name").getAsString());
+        assertEquals("OVAL", lateTrack.get("type").getAsString());
+        assertFalse(lateTrack.get("used").getAsBoolean());
+        universe = post("/universe/track", "{\"name\":\"Oops\",\"country\":\"CAN\",\"type\":\"ROAD\",\"lengthMetres\":5000}");
+        long oops = universe.getAsJsonArray("tracks").get(universe.getAsJsonArray("tracks").size() - 1).getAsJsonObject().get("id").getAsLong();
+        universe = post("/universe/remove-track", "{\"trackId\":" + oops + "}");
+        assertEquals(late, universe.getAsJsonArray("tracks").get(universe.getAsJsonArray("tracks").size() - 1).getAsJsonObject().get("id").getAsLong());
+        assertEquals(400, call("/api/universe/series", "{\"name\":\"Late Series\",\"pyramidId\":0,\"tier\":2,\"carsPerTeam\":1,\"minTeams\":2,\"maxTeams\":4,\"scoringSystemId\":0,\"lengthKind\":\"LAPS\",\"lengthValue\":30}", server.token()).statusCode());
 
         HttpResponse<String> empty = call("/api/setup/start", "{\"calendars\":{\"0\":[]}}", server.token());
         assertEquals(400, empty.statusCode());
-        state = post("/setup/start", "{\"calendars\":{\"0\":[0,0]}}");
+        state = post("/setup/start", "{\"calendars\":{\"0\":[0," + late + "]}}");
+        assertEquals("IN_SEASON", state.get("pause").getAsString());
+        state = post("/round", "{}");
+        assertEquals(1, state.get("completedRounds").getAsInt());
+    }
+
+    // 1.3: a karting universe with random teams and a driver of the user's own
+    @Test void aKartingUniverseWithRandomTeamsAndAnAddedDriver() throws Exception {
+        post("/new-universe", "{\"name\":\"Karts\",\"year\":2030}");
+        post("/universe/pyramid", "{\"name\":\"Karting\",\"prestige\":1}");
+        post("/universe/scoring", "{\"name\":\"Simple\",\"points\":[10,6,4,3,2,1],\"pole\":0,\"fastestLap\":0,\"fastestLapCutoff\":0}");
+        JsonObject universe = post("/universe/series", "{\"name\":\"Karts\",\"pyramidId\":0,\"tier\":1,\"carsPerTeam\":2,\"minTeams\":3,\"maxTeams\":5,\"scoringSystemId\":0,\"lengthKind\":\"LAPS\",\"lengthValue\":20,\"discipline\":\"KART\"}");
+        assertEquals("KART", universe.getAsJsonArray("series").get(0).getAsJsonObject().get("discipline").getAsString());
+        post("/universe/track", "{\"name\":\"Circuit\",\"country\":\"CAN\",\"type\":\"ROAD\",\"lengthMetres\":5000}");
+        universe = post("/universe/track", "{\"name\":\"Kartodromo\",\"country\":\"ITA\",\"type\":\"ROAD\",\"lengthMetres\":1200,\"discipline\":\"KART\"}");
+        assertEquals("KART", universe.getAsJsonArray("tracks").get(1).getAsJsonObject().get("discipline").getAsString());
+        assertEquals("CAR", universe.getAsJsonArray("tracks").get(0).getAsJsonObject().get("discipline").getAsString());
+        assertEquals(400, call("/api/setup/random-teams", "{\"seriesId\":0,\"count\":6}", server.token()).statusCode());   // room for 5
+        universe = post("/setup/random-teams", "{\"seriesId\":0,\"count\":3}");
+        assertEquals(3, universe.getAsJsonArray("teams").size());
+        assertEquals(3, universe.getAsJsonArray("organizations").size());
+        assertFalse(universe.get("canAddDrivers").getAsBoolean());   // not before the drivers are generated
+        universe = post("/setup/generate-drivers", "{}");
+        int drivers = universe.get("drivers").getAsInt();
+        assertTrue(universe.get("canAddDrivers").getAsBoolean());
+        universe = post("/universe/add-driver", "{\"name\":\"Kimi Test\",\"nationality\":\"FIN\",\"gender\":\"MALE\",\"age\":15}");
+        assertEquals("Kimi Test", universe.getAsJsonObject("addedDriver").get("name").getAsString());
+        assertEquals(drivers + 1, universe.get("drivers").getAsInt());
+        assertEquals(400, call("/api/setup/start", "{\"calendars\":{\"0\":[0]}}", server.token()).statusCode());   // karts don't race at circuits
+        JsonObject state = post("/setup/start", "{\"calendars\":{\"0\":[1,1]}}");
         assertEquals("IN_SEASON", state.get("pause").getAsString());
         state = post("/round", "{}");
         assertEquals(1, state.get("completedRounds").getAsInt());
@@ -188,8 +228,9 @@ public class GameServerTest {
         JsonObject universe = get("/universe").getAsJsonObject();
         assertTrue(universe.get("canAddStructure").getAsBoolean());
         post("/universe/pyramid", "{\"name\":\"Stock Car Tour\",\"prestige\":0.6}");
-        universe = post("/universe/series", "{\"name\":\"National Cup\",\"pyramidId\":1,\"tier\":1,\"carsPerTeam\":1,\"minTeams\":3,\"maxTeams\":6,\"scoringSystemId\":0,\"lengthKind\":\"DISTANCE\",\"lengthValue\":400000}");
+        universe = post("/universe/series", "{\"name\":\"National Cup\",\"pyramidId\":1,\"tier\":1,\"carsPerTeam\":1,\"minTeams\":3,\"maxTeams\":6,\"scoringSystemId\":0,\"lengthKind\":\"MILES\",\"lengthValue\":643738}");   // 400 miles
         long cup = universe.getAsJsonArray("series").get(3).getAsJsonObject().get("id").getAsLong();
+        assertEquals("MILES", universe.getAsJsonArray("series").get(3).getAsJsonObject().get("lengthKind").getAsString());
         JsonObject state = post("/offseason/finish-additions", "{}");
         assertEquals("NEW_TEAMS", state.get("pause").getAsString());
         assertFalse(get("/universe").getAsJsonObject().get("canAddStructure").getAsBoolean());
@@ -242,6 +283,9 @@ public class GameServerTest {
         assertEquals(1, series.get(2).getAsJsonObject().get("scoringSystemId").getAsInt());
 
         universe = post("/universe/edit-series", "{\"seriesId\":2,\"carsPerTeam\":2,\"minTeams\":8,\"maxTeams\":14,\"scoringSystemId\":0,\"lengthKind\":\"LAPS\",\"lengthValue\":30,\"stages\":3}");
+        assertFalse(universe.getAsJsonArray("series").get(2).getAsJsonObject().has("specPercent"));
+        universe = post("/universe/edit-series", "{\"seriesId\":2,\"carsPerTeam\":2,\"minTeams\":8,\"maxTeams\":14,\"scoringSystemId\":0,\"lengthKind\":\"LAPS\",\"lengthValue\":30,\"stages\":3,\"specPercent\":10}");
+        assertEquals(10, universe.getAsJsonArray("series").get(2).getAsJsonObject().get("specPercent").getAsInt());   // a spec series from next season
         JsonObject third = universe.getAsJsonArray("series").get(2).getAsJsonObject();
         assertEquals(3, third.get("stages").getAsInt());
         String playoffs = "\"playoffs\":{\"qualifiers\":8,\"rounds\":[{\"races\":2,\"advancing\":4}],\"finalRaces\":1,\"finalRule\":\"BEST_FINISHER\",\"winPoints\":5,\"stageWinPoints\":1,\"seedBonus\":[5,3,1]}";
@@ -270,6 +314,49 @@ public class GameServerTest {
         for(JsonElement item : get("/news?year=" + (year + 1)).getAsJsonObject().getAsJsonArray("items"))
             announced |= item.getAsJsonObject().get("headline").getAsString().equals("The Premier Series becomes the Grand Prix Series");
         assertTrue(announced);
+    }
+
+    // In a shared-car series the summary's runner-up is the next car, not the winner's crewmate
+    @Test void sharedCarMarginsAreToTheNextCar() throws Exception {
+        post("/new-quick", "{\"name\":\"Shared\"}");
+        post("/finish-season", "{}");
+        JsonObject series = get("/universe").getAsJsonObject().getAsJsonArray("series").get(0).getAsJsonObject();
+        JsonObject edit = new JsonObject();
+        edit.addProperty("seriesId", series.get("id").getAsLong());
+        for(String key : new String[]{"carsPerTeam", "minTeams", "maxTeams", "scoringSystemId", "lengthKind", "lengthValue", "stages"})
+            edit.add(key, series.get(key));
+        edit.addProperty("driversPerCar", 2);
+        post("/universe/edit-series", edit.toString());
+        JsonObject state = post("/offseason/finish-additions", "{}");
+        while(state.get("pause").getAsString().equals("NEW_TEAMS")){
+            JsonObject team = get("/offseason/pending-teams").getAsJsonArray().get(0).getAsJsonObject().getAsJsonArray("teams").get(0).getAsJsonObject();
+            state = post("/offseason/name-team", "{\"seriesId\":" + team.get("seriesId") + ",\"kind\":\"" + team.get("kind").getAsString()
+                + "\",\"name\":\"Crew " + System.nanoTime() + "\",\"nationality\":\"FRA\",\"organizationName\":\"Crew Org " + System.nanoTime() + "\"}");
+        }
+        JsonObject calendars = new JsonObject();
+        int firstSeasonRaces = 0;
+        for(JsonElement s : get("/offseason/suggested-calendars").getAsJsonObject().getAsJsonArray("series")){
+            calendars.add(s.getAsJsonObject().get("id").getAsString(), s.getAsJsonObject().get("tracks"));
+            if(s.getAsJsonObject().get("id").getAsLong() == series.get("id").getAsLong())
+                firstSeasonRaces = s.getAsJsonObject().getAsJsonArray("tracks").size();
+        }
+        JsonObject request = new JsonObject();
+        request.add("calendars", calendars);
+        assertEquals("IN_SEASON", post("/offseason/calendars", request.toString()).get("pause").getAsString());
+        for(int round = 1; round <= 3; round++){
+            post("/round", "{}");
+            JsonObject results = get("/results?series=" + series.get("id").getAsLong() + "&round=" + round).getAsJsonObject();
+            JsonObject summary = results.getAsJsonObject("summary");
+            int cars = results.getAsJsonArray("entries").size();   // one row per car
+            if(summary.has("marginMillis"))
+                assertTrue(summary.get("marginMillis").getAsLong() > 0, "round " + round + " margin " + summary.get("marginMillis"));
+            assertTrue(summary.get("leadLap").getAsInt() <= cars, "lead lap counts cars");
+        }
+        // A shared car's win counts once for its team in the record book
+        int teamWins = 0;
+        for(JsonElement row : get("/records?series=" + series.get("id").getAsLong()).getAsJsonObject().getAsJsonArray("teams").get(1).getAsJsonObject().getAsJsonArray("rows"))
+            teamWins += row.getAsJsonObject().get("value").getAsInt();
+        assertTrue(teamWins <= firstSeasonRaces + 3, "team wins " + teamWins + " from " + (firstSeasonRaces + 3) + " races");
     }
 
     // A class added at the additions pause: its teams are named, its calendar follows its

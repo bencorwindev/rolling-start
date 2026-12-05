@@ -54,7 +54,7 @@ public final class AcademyEngine {
         for(Organization organization : recruiting){
             Map<Long, Double> values = new HashMap<>();
             for(Driver driver : eligible)
-                if(!wasMember(world, driver.getId(), organization.getId()))
+                if(!wasMember(world, driver.getId(), organization.getId()) && inReach(world, organization, driver, upcoming))
                     values.put(driver.getId(), value(world, organization, driver, upcoming));
             preferences.put(organization.getId(), values.keySet().stream()
                 .sorted(Comparator.comparingDouble((Long id) -> -values.get(id)).thenComparingLong(id -> id)).toList());
@@ -134,6 +134,16 @@ public final class AcademyEngine {
         int over = Math.max(0, members - (int) Math.floor(rules.sizeMultiple() * seats));
         double appeal = best * Math.pow(rules.oversizeFactor(), over) * dice.between(market.driverValuationMin(), market.driverValuationMax());
         return appeal + (racesFor(world, driver.getId(), organization.getId(), upcoming) ? rules.loyaltyBonus() : 0);
+    }
+
+    // 1.3: an academy recruits in its own pyramids: rookies, free agents, and drivers racing next
+    // season in a pyramid where the organization has a team
+    public static boolean inReach(World world, Organization organization, Driver driver, int upcoming){
+        Optional<SeatContract> seat = world.raceContractOf(driver.getId(), upcoming, 1);
+        if(seat.isEmpty())
+            return true;
+        long pyramid = world.series(world.team(seat.get().getTeamId()).getSeriesId()).getPyramidId();
+        return world.activeTeamsOf(organization.getId()).stream().anyMatch(t -> world.series(t.getSeriesId()).getPyramidId() == pyramid);
     }
 
     // Places an organization may still fill this offseason

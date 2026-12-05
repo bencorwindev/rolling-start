@@ -21,7 +21,17 @@ public record TimingRules(
         double minIntervalSeconds,
         double maxIntervalSeconds,
         double leaderTimeVariation,
-        double classifiedDnfFromShare) {
+        double classifiedDnfFromShare,
+        double kartSpeedFactor,          // 1.3: karts and motorbikes race at this share of a car's speed
+        double motorbikeSpeedFactor) {
+
+    public TimingRules(double ovalSpeedKmh, double roadSpeedKmh, double streetSpeedKmh, double tierSpeedStep, int ovalFullSpeedLengthMetres, double ovalShortTrackExponent,
+                       double gapFactor, double gapVariation, double minIntervalSeconds, double maxIntervalSeconds, double leaderTimeVariation, double classifiedDnfFromShare){
+        this(ovalSpeedKmh, roadSpeedKmh, streetSpeedKmh, tierSpeedStep, ovalFullSpeedLengthMetres, ovalShortTrackExponent, gapFactor, gapVariation, minIntervalSeconds,
+            maxIntervalSeconds, leaderTimeVariation, classifiedDnfFromShare, DEFAULT_KART_SPEED, DEFAULT_MOTORBIKE_SPEED);
+    }
+
+    public static final double DEFAULT_KART_SPEED = 0.35, DEFAULT_MOTORBIKE_SPEED = 0.8;
 
     public TimingRules {
         if(!(ovalSpeedKmh > 0 && roadSpeedKmh > 0 && streetSpeedKmh > 0))
@@ -42,10 +52,21 @@ public record TimingRules(
             throw new IllegalArgumentException("Leader time variation must be from 0 to below 1");
         if(!(classifiedDnfFromShare > 0 && classifiedDnfFromShare < 1))
             throw new IllegalArgumentException("Classified DNF share must be between 0 and 1");
+        if(!(kartSpeedFactor > 0 && kartSpeedFactor <= 2 && motorbikeSpeedFactor > 0 && motorbikeSpeedFactor <= 2))
+            throw new IllegalArgumentException("Kart and motorbike speed factors must be above 0 and at most 2");
+    }
+
+    // A discipline's share of a car's speed
+    public double speedFactor(Discipline discipline){
+        return switch(Discipline.orCar(discipline)){
+            case CAR -> 1.0;
+            case KART -> kartSpeedFactor;
+            case MOTORBIKE -> motorbikeSpeedFactor;
+        };
     }
 
     public static TimingRules defaults(){
-        return new TimingRules(280, 210, 160, 0.03, 4000, 0.45, 0.05, 0.20, 0.1, 0.5, 0.02, 0.75);
+        return new TimingRules(280, 210, 160, 0.03, 4000, 0.45, 0.05, 0.20, 0.1, 0.5, 0.02, 0.75, DEFAULT_KART_SPEED, DEFAULT_MOTORBIKE_SPEED);
     }
 
     // Average race speed for a track of this type and length in a series of this tier

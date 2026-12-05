@@ -62,4 +62,23 @@ public class RaceLengthTest {
         assertThrows(IllegalArgumentException.class, () -> RaceLength.hours(6).lapsFor(5_000, 0));
         assertEquals(RaceLength.minutes(360), RaceLength.hours(6));
     }
+    // Miles are stored in metres like km, and shown in miles
+    @Test void milesAreADistanceShownInMiles(){
+        assertEquals(804_672, RaceLength.miles(500).value());
+        assertEquals(RaceLength.Kind.MILES, RaceLength.miles(500).kind());
+        assertEquals("500 miles", RaceLength.miles(500).toString());
+        assertEquals("1 mile", RaceLength.miles(1).toString());
+        assertEquals("312.5 miles", RaceLength.miles(312.5).toString());
+        assertEquals("0.53 miles", RaceLength.miles(0.526).toString());
+    }
+    // Mile tracks are kept to the nearest metre; the race still runs its usual laps
+    @Test void mileRacesRunTheirUsualLaps(){
+        assertEquals(200, RaceLength.miles(500).lapsFor(4_023));     // Daytona, 2.5 miles
+        assertEquals(188, RaceLength.miles(500).lapsFor(4_281));     // 2.66 miles
+        assertEquals(400, RaceLength.miles(600).lapsFor(2_414));     // 1.5 miles
+        assertEquals(160, RaceLength.miles(400).lapsFor(4_023));
+        assertEquals(500, RaceLength.miles(266.5).lapsFor(858));     // 0.533 miles
+        assertEquals(201, RaceLength.miles(500.1).lapsFor(4_023));   // still covers the whole distance
+        assertEquals(1, RaceLength.miles(1).lapsFor(10_000));
+    }
 }

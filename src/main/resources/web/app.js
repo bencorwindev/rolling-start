@@ -36,6 +36,8 @@ async function api(path, body) {
 const app = document.getElementById("app");
 // Adds to the page, skipping empty parts (the browser would print null as text)
 const show = (...nodes) => app.append(...nodes.flat().filter(n => n !== null && n !== undefined && n !== false));
+// Replaces a node's contents, skipping empty parts the same way
+const fill = (node, ...children) => node.replaceChildren(...children.flat().filter(n => n !== null && n !== undefined && n !== false));
 const el = (tag, attrs = {}, ...children) => {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -86,6 +88,13 @@ function flag(nationality) {
   return el("span", { class: "flag-emoji", role: "img", "aria-label": nationality }, String.fromCodePoint(...[...code].map(c => 0x1F1E6 + c.charCodeAt(0) - 65)));
 }
 const trackTag = type => el("span", { class: "tag " + type.toLowerCase() }, type.toLowerCase());
+// 1.3: disciplines. Car series race on circuits, kart series on kart tracks, motorbikes on motorbike tracks or circuits.
+const SERIES_DISCIPLINES = [["CAR", "Cars"], ["KART", "Karts"], ["MOTORBIKE", "Motorbikes"]];
+const TRACK_DISCIPLINES = [["CAR", "Circuit"], ["KART", "Kart track"], ["MOTORBIKE", "Motorbike track"]];
+const racesAt = (series, track) => series === track || (series === "MOTORBIKE" && track === "CAR");
+const disciplineSelect = (pairs, value) => { const s = el("select", {}, pairs.map(([v, t]) => el("option", { value: v }, t))); s.value = value || "CAR"; return s; };
+const disciplineTag = d => d && d !== "CAR" ? el("span", { class: "tag" }, d === "KART" ? "kart track" : "motorbike track") : null;
+const disciplineText = d => d === "KART" ? " · karts" : d === "MOTORBIKE" ? " · motorbikes" : "";
 const plate = number => number === null || number === undefined ? "" : el("span", { class: "plate" }, number);
 const posClass = position => position >= 1 && position <= 3 ? "p" + position : "";
 const link = (href, ...children) => el("a", { class: "link", href }, ...children);
@@ -134,7 +143,7 @@ function route() {
 }
 
 function render() {
-  app.replaceChildren();
+  fill(app);
   const nav = document.getElementById("mainnav");
   const browsing = state.open && state.pause !== "SETUP";
   nav.hidden = !browsing;
@@ -152,7 +161,7 @@ function render() {
       org: () => renderOrg(id), orgs: renderOrgs, history: renderHistory, table: () => renderTable(id, extra) };
     if (pages[page]) {
       window.scrollTo(0, 0);
-      return Promise.resolve(pages[page]()).catch(e => app.replaceChildren(el("h1", {}, "Not found"), el("p", { class: "sub" }, e.message)));
+      return Promise.resolve(pages[page]()).catch(e => fill(app, el("h1", {}, "Not found"), el("p", { class: "sub" }, e.message)));
     }
   }
   switch (state.pause) {
@@ -185,7 +194,7 @@ async function renderMenu() {
       el("section", { class: "panel" }, el("h2", {}, "Continue a career"), saves)));
   try {
     const list = await api("/saves");
-    saves.replaceChildren(...(list.length ? list.map(save => {
+    fill(saves, ...(list.length ? list.map(save => {
       const load = el("button", { type: "button", class: "small" }, "Load");
       load.addEventListener("click", () => act(load, async () => refresh(await api("/load", { name: save.name }))));
       const remove = el("button", { type: "button", class: "small ghost", "aria-label": "Delete " + save.name }, "Delete");
@@ -197,7 +206,7 @@ async function renderMenu() {
         el("span", { class: "actions" }, load, remove));
     }) : [el("li", { class: "muted" }, "No saved careers yet.")]));
   } catch (e) {
-    saves.replaceChildren(el("li", { class: "muted" }, e.message));
+    fill(saves, el("li", { class: "muted" }, e.message));
   }
 }
 
@@ -247,7 +256,7 @@ function renderSeason() {
     : [bar(done, total)];
   show(
     el("h1", {}, state.year + " season"),
-    el("p", { class: "sub" }, inSeason ? "Weekend " + (done + 1) + " of " + total + " is next." : "Chequered flag: every round has run. Close the season to crown the champions and begin the offseason."),
+    el("p", { class: "sub" }, inSeason ? "Week " + (state.nextWeek ?? done + 1) + " of " + (state.weekCount || total) + " is next." : "Chequered flag: every round has run. Close the season to crown the champions and begin the offseason."),
     el("div", { class: "panel flag" }, el("div", { class: "actions" }, inSeason ? next : null, finish), progress),
     latestPanel(),
     seriesPanel());
@@ -263,8 +272,8 @@ function seriesPanel() {
       return b;
     }));
     const body = el("div", {}, el("p", { class: "muted" }, "Loading…"));
-    panel.replaceChildren(seriesNav(draw), viewTabs, body);
-    (view.tab === "results" && series.racesRun > 0 ? fillResults(body, series) : fillStandings(body, series)).catch(e => body.replaceChildren(el("p", { class: "muted" }, e.message)));
+    fill(panel, seriesNav(draw), viewTabs, body);
+    (view.tab === "results" && series.racesRun > 0 ? fillResults(body, series) : fillStandings(body, series)).catch(e => fill(body, el("p", { class: "muted" }, e.message)));
   };
   draw();
   return panel;
@@ -273,15 +282,15 @@ function seriesPanel() {
 async function fillStandings(body, series) {
   const data = await api("/standings?series=" + series.id);
   if (!data.drivers.length) {
-    body.replaceChildren(crumb(series), el("p", { class: "muted" }, "No races yet."));
+    fill(body, crumb(series), el("p", { class: "muted" }, "No races yet."));
     return;
   }
   const chart = await pointsChart(series.id, data.year).catch(() => null);
   const p = data.playoffs;
-  body.replaceChildren(
+  fill(body, 
     crumb(series),
     chart,
-    el("h2", {}, (data.final ? "Final standings " : "Standings ") + data.year),
+    el("h2", {}, (data.final ? "Final standings " : "Standings ") + data.year, data.specPercent != null ? " " : null, specTag(data)),
     p ? el("p", { class: "muted" }, playoffNote(p)) : null,
     el("div", { class: "grid" },
       table([{ label: "Pos" }, { label: "No." }, { label: "Driver" }, { label: "Team" }, ...(p && p.started ? [{ label: "Playoffs" }] : []), { label: "Pts", num: true }],
@@ -294,12 +303,21 @@ async function fillStandings(body, series) {
           el("td", { class: "pos" }, t.position), el("td", {}, flag(t.nationality), teamA(t.id, t.name)), el("td", { class: "num pts" }, t.points))))));
 }
 
+// " · week 22", " · week 22 · race 2" for a series' later races that week, or nothing when the week is the race number
+function weekLabel(series, i) {
+  const weeks = series.raceWeeks || series.raceRounds;
+  const week = weeks[i];
+  const nth = weeks.slice(0, i + 1).filter(w => w === week).length;
+  if (nth > 1) return " · week " + week + " · race " + nth;
+  return week !== i + 1 ? " · week " + week : "";
+}
+
 async function fillResults(body, series) {
   const rounds = series.raceRounds.slice(0, series.racesRun);   // the weekend of each race run
   const round = view.round && rounds.includes(view.round) ? view.round : rounds[rounds.length - 1];
   const data = await api("/results?series=" + series.id + "&round=" + round);
   const picker = el("select", { "aria-label": "Race" }, rounds.map((weekend, i) =>
-    el("option", { value: weekend, selected: weekend === round }, "Race " + (i + 1) + (weekend !== i + 1 ? " · weekend " + weekend : ""))));
+    el("option", { value: weekend, selected: weekend === round }, "Race " + (i + 1) + " · " + (series.raceTitles?.[i] ?? "") + weekLabel(series, i))));
   picker.addEventListener("change", () => { view.round = Number(picker.value); fillResults(body, series); });
   const winner = data.entries[0];
   const s = data.summary;
@@ -316,10 +334,10 @@ async function fillResults(body, series) {
       el("div", { class: "muted" }, s.retirements.length + (s.retirements.length === 1 ? " retirement" : " retirements"))),
     ...s.stages.map(st => el("div", { class: "stat" }, el("span", {}, "Stage " + st.stage), el("b", {}, who(st.winner)), el("div", { class: "muted" }, "ends lap " + st.endLap))));
   const staged = s.stages.length > 0;
-  body.replaceChildren(
+  fill(body, 
     crumb(series),
-    el("div", { class: "actions" }, picker, el("h2", { style: "margin:0" }, flag(data.country), data.track), trackTag(data.trackType),
-      el("span", { class: "muted" }, data.laps + " laps")),
+    el("div", { class: "actions" }, picker, el("h2", { style: "margin:0" }, flag(data.country), data.raceName || data.track), trackTag(data.trackType),
+      el("span", { class: "muted" }, (data.raceName ? data.track + " · " : "") + data.laps + " laps")),
     summary,
     table([{ label: "Pos" }, { label: "No." }, { label: "Driver" }, { label: "Team" }, { label: "Grid", num: true }, { label: "+/-", num: true }, { label: "Time / status" },
       ...(staged ? [{ label: "Stage pts", num: true }] : []), { label: "Pts", num: true }],
@@ -365,7 +383,7 @@ async function renderAdditions() {
   const go = el("button", { type: "button" }, "Continue");
   go.addEventListener("click", () => act(go, async () => refresh(await api("/offseason/finish-additions", {}))));
   const forms = el("div", {});
-  const drawForms = async universe => forms.replaceChildren(...await structurePanels(universe || await api("/universe"), drawForms));
+  const drawForms = async universe => fill(forms, ...await structurePanels(universe || await api("/universe"), drawForms));
   await drawForms();
   show(
     latestPanel(),
@@ -374,7 +392,36 @@ async function renderAdditions() {
       el("p", { class: "muted" }, "Add pyramids, series, scoring systems or tracks, or rename things and change series settings below, if you like. A new series, or a raised minimum, brings teams you'll name next; a new series also needs a calendar. When you're done, continue."),
       el("div", { class: "actions" }, go)),
     forms,
+    addDriverPanel(await api("/universe"), await nationalities(), () => {}),
+    await shutDownPanel(),
     seriesPanel());
+}
+
+// Step 4: shut down a team or a whole organization, whatever its money (can't be undone)
+async function shutDownPanel() {
+  const [teams, orgs] = await Promise.all([api("/teams"), api("/organizations")]);
+  const order = orderedSeries(state.pyramids, state.series).map(s => s.id);
+  const active = teams.filter(t => t.active).sort((a, b) => order.indexOf(a.seriesId) - order.indexOf(b.seriesId) || a.name.localeCompare(b.name));
+  const live = orgs.filter(o => o.active).sort((a, b) => a.name.localeCompare(b.name));
+  const team = el("select", {}, active.map(t => el("option", { value: t.id }, t.name + " (" + t.series + ")")));
+  const org = el("select", {}, live.map(o => el("option", { value: o.id }, o.name + " (" + o.teams + (o.teams === 1 ? " team)" : " teams)"))));
+  const teamGo = el("button", { type: "button", class: "ghost" }, "Shut down team");
+  teamGo.addEventListener("click", () => {
+    const chosen = active.find(t => String(t.id) === team.value);
+    if (chosen && confirm("Shut down " + chosen.name + "? Its drivers become free agents. This can't be undone."))
+      act(teamGo, async () => refresh(await api("/offseason/shut-down-team", { teamId: chosen.id })));
+  });
+  const orgGo = el("button", { type: "button", class: "ghost" }, "Shut down organization");
+  orgGo.addEventListener("click", () => {
+    const chosen = live.find(o => String(o.id) === org.value);
+    if (chosen && confirm("Shut down " + chosen.name + " and all " + chosen.teams + " of its teams? Its academy closes. This can't be undone."))
+      act(orgGo, async () => refresh(await api("/offseason/shut-down-organization", { organizationId: chosen.id })));
+  });
+  return el("section", { class: "panel" },
+    el("h2", {}, "Shut down"),
+    el("p", { class: "muted" }, "Close a team or a whole organization, whatever its money. Contracts for coming seasons end and the drivers go to the market; a series left below its minimum gets a new team to name next."),
+    el("div", { class: "form" }, el("label", {}, "Team", team), teamGo),
+    el("div", { class: "form" }, el("label", {}, "Organization", org), orgGo));
 }
 
 async function renderNewTeams() {
@@ -406,54 +453,68 @@ async function renderNewTeams() {
 // Calendar editing for each series: add races, reorder, remove, and give a race its own length.
 // `calendars` maps series ID to track IDs and `lengths` series ID to a parallel list ({ kind, value } or
 // null for the series' length); both are edited in place.
-function calendarEditor(seriesList, tracks, calendars, lengths, weekends = {}, guests = {}) {
+function calendarEditor(seriesList, tracks, calendars, lengths, weekends = {}, guests = {}, names = {}) {
   const byId = Object.fromEntries(tracks.map(t => [t.id, t]));
-  // Every series weekend by weekend, to see clashes
+  // Every series week by week, to see clashes (a series racing more than once that week shows ×2, ×3...)
   const overview = el("section", { class: "panel" });
   const drawOverview = () => {
     const by = {};
-    seriesList.forEach(s => (weekends[s.id] || []).forEach(w => (by[w] = by[w] || []).push(s.abbreviation || s.name)));
+    seriesList.forEach(s => (weekends[s.id] || []).forEach(w => { by[w] = by[w] || {}; const key = s.abbreviation || s.name; by[w][key] = (by[w][key] || 0) + 1; }));
     const used = Object.keys(by).map(Number).sort((a, b) => a - b);
-    overview.replaceChildren(el("h2", {}, "Weekends", el("span", { class: "badge" }, used.length ? "season ends after weekend " + used[used.length - 1] : "none yet")),
-      el("p", { class: "muted" }, "Each series races on its own weekends (up to 52). Weekends with more than one series show who clashes."),
-      el("div", { class: "weekends" }, used.map(w => el("div", { class: "weekend" + (by[w].length > 1 ? " busy" : "") }, el("b", {}, w), el("span", {}, by[w].join(" · "))))));
+    const races = w => Object.values(by[w]).reduce((a, b) => a + b, 0);
+    fill(overview, el("h2", {}, "Weeks", el("span", { class: "badge" }, used.length ? "season ends after week " + used[used.length - 1] : "none yet")),
+      el("p", { class: "muted" }, "Each series races in its own weeks (up to 52), up to 4 times in one week. Weeks with more than one race show them all."),
+      el("div", { class: "weekends" }, used.map(w => el("div", { class: "weekend" + (races(w) > 1 ? " busy" : "") }, el("b", {}, w),
+        el("span", {}, Object.entries(by[w]).map(([k, n]) => n > 1 ? k + " ×" + n : k).join(" · "))))));
   };
   const panels = seriesList.map(s => {
     const panel = el("section", { class: "panel" });
     if (!lengths[s.id]) lengths[s.id] = calendars[s.id].map(() => null);
     if (!weekends[s.id]) weekends[s.id] = calendars[s.id].map((_, i) => i + 1);
     if (!guests[s.id]) guests[s.id] = calendars[s.id].map(() => false);
+    if (!names[s.id]) names[s.id] = calendars[s.id].map(() => null);
     const draw = () => {
       const list = calendars[s.id];
       const own = lengths[s.id];
       const when = weekends[s.id];
       const open = guests[s.id];
+      const called = names[s.id];
       drawOverview();
-      const add = el("select", { "aria-label": "Add a race to " + s.name }, el("option", { value: "" }, "Add a race…"), tracks.map(t => el("option", { value: t.id }, t.name + " (" + t.type.toLowerCase() + ")")));
-      add.addEventListener("change", () => { if (add.value) { list.push(Number(add.value)); own.push(null); open.push(false); when.push(Math.min(52, (when[when.length - 1] || 0) + 1)); draw(); } });
-      panel.replaceChildren(
+      const add = el("select", { "aria-label": "Add a race to " + s.name }, el("option", { value: "" }, "Add a race…"),
+        tracks.filter(t => racesAt(s.discipline || "CAR", t.discipline || "CAR")).map(t => el("option", { value: t.id }, t.name + " (" + t.type.toLowerCase() + (t.discipline && t.discipline !== "CAR" ? ", " + (t.discipline === "KART" ? "kart" : "motorbike") : "") + ")")));
+      add.addEventListener("change", () => {
+        if (!add.value) return;
+        const week = Math.min(52, (when[when.length - 1] || 0) + 1);
+        if (when.filter(x => x === week).length >= 4) { toast(s.name + " already races 4 times in week " + week); add.value = ""; return; }
+        list.push(Number(add.value)); own.push(null); open.push(false); called.push(null); when.push(week); draw();
+      });
+      fill(panel, 
         el("p", { class: "crumb" }, s.crumb),
         el("h2", {}, s.name, el("span", { class: "badge" }, list.length + (list.length === 1 ? " race" : " races"))),
         list.length ? null : el("p", { class: "muted" }, "Every series needs at least one race."),
         el("div", { class: "cal" }, list.map((id, i) => {
           const up = el("button", { type: "button", class: "small ghost", "aria-label": "Move up", disabled: i === 0 }, "↑");
-          up.addEventListener("click", () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; [own[i - 1], own[i]] = [own[i], own[i - 1]]; [open[i - 1], open[i]] = [open[i], open[i - 1]]; draw(); });   // weekends stay in order
+          up.addEventListener("click", () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; [own[i - 1], own[i]] = [own[i], own[i - 1]]; [open[i - 1], open[i]] = [open[i], open[i - 1]]; [called[i - 1], called[i]] = [called[i], called[i - 1]]; draw(); });   // weekends stay in order
           const remove = el("button", { type: "button", class: "small ghost", "aria-label": "Remove" }, "✕");
-          remove.addEventListener("click", () => { list.splice(i, 1); own.splice(i, 1); open.splice(i, 1); when.splice(i, 1); draw(); });
-          // The race's weekend: changing it moves the race into weekend order
-          const weekend = numberInput(when[i], { min: 1, max: 52, class: "small", "aria-label": "Weekend", style: "width:4.5em", title: "Weekend" });
+          remove.addEventListener("click", () => { list.splice(i, 1); own.splice(i, 1); open.splice(i, 1); when.splice(i, 1); called.splice(i, 1); draw(); });
+          // The race's week: changing it moves the race into week order (after the series' other races that week)
+          const weekend = numberInput(when[i], { min: 1, max: 52, class: "small", "aria-label": "Week", style: "width:4.5em", title: "Week" });
           weekend.addEventListener("change", () => {
             const w = Math.max(1, Math.min(52, Math.round(Number(weekend.value)) || 1));
-            if (when.some((x, j) => j !== i && x === w)) { toast(s.name + " already races on weekend " + w); weekend.value = when[i]; return; }
+            if (when.filter((x, j) => j !== i && x === w).length >= 4) { toast(s.name + " already races 4 times in week " + w); weekend.value = when[i]; return; }
             when[i] = w;
-            const order = list.map((_, j) => j).sort((a, b) => when[a] - when[b]);
-            const [l, o, wk, g] = [order.map(j => list[j]), order.map(j => own[j]), order.map(j => when[j]), order.map(j => open[j])];
-            list.splice(0, list.length, ...l); own.splice(0, own.length, ...o); when.splice(0, when.length, ...wk); open.splice(0, open.length, ...g);
+            const order = list.map((_, j) => j).sort((a, b) => when[a] - when[b] || (a === i) - (b === i) || a - b);   // a moved race goes last in its new week
+            const [l, o, wk, g, c] = [order.map(j => list[j]), order.map(j => own[j]), order.map(j => when[j]), order.map(j => open[j]), order.map(j => called[j])];
+            list.splice(0, list.length, ...l); own.splice(0, own.length, ...o); when.splice(0, when.length, ...wk); open.splice(0, open.length, ...g); called.splice(0, called.length, ...c);
             draw();
           });
-          return el("div", { class: "cal-row" }, el("span", { class: "muted", style: "flex:0" }, "W"), weekend,
-            el("span", {}, el("span", { class: "muted" }, (i + 1) + ". "), flag(byId[id].country), byId[id].name, trackTag(byId[id].type)),
-            raceLengthControl(own, i, s), guestToggle(open, i), up, remove);
+          // The race's own name; left blank, it's called after the track
+          const name = el("input", { class: "small race-name", maxlength: 60, placeholder: byId[id].name, "aria-label": "Race name", title: "Race name (blank: the track's name)" });
+          name.value = called[i] || "";
+          name.addEventListener("input", () => { called[i] = name.value.trim() || null; });
+          return el("div", { class: "cal-row" }, el("span", { class: "muted", style: "flex:0" }, "Wk"), weekend,
+            el("span", {}, el("span", { class: "muted" }, (i + 1) + ". "), flag(byId[id].country), byId[id].name, trackTag(byId[id].type), disciplineTag(byId[id].discipline)),
+            name, raceLengthControl(own, i, s), guestToggle(open, i), up, remove);
         })),
         el("div", { style: "margin-top:10px" }, add));
     };
@@ -476,8 +537,8 @@ function guestToggle(open, i) {
 function raceLengthControl(own, i, series) {
   const kind = el("select", { class: "small", "aria-label": "Race length" },
     el("option", { value: "" }, series.lengthKind ? "Series (" + lengthText(series) + ")" : "Series length"),
-    el("option", { value: "LAPS" }, "Laps"), el("option", { value: "DISTANCE" }, "km"), el("option", { value: "TIME" }, "Hours"));
-  const shown = l => l.kind === "LAPS" ? l.value : l.kind === "TIME" ? l.value / 60 : l.value / 1000;
+    el("option", { value: "LAPS" }, "Laps"), el("option", { value: "DISTANCE" }, "km"), el("option", { value: "MILES" }, "Miles"), el("option", { value: "TIME" }, "Hours"));
+  const shown = l => lengthShown(l.kind, l.value);
   const value = numberInput(own[i] ? shown(own[i]) : "", { min: 0.1, step: "any", class: "small", "aria-label": "Length", style: "width:6em" });
   value.hidden = !own[i];
   if (own[i]) kind.value = own[i].kind;
@@ -485,9 +546,9 @@ function raceLengthControl(own, i, series) {
     if (!kind.value) { own[i] = null; value.hidden = true; return; }
     value.hidden = false;
     const n = Number(value.value);
-    own[i] = n > 0 ? { kind: kind.value, value: kind.value === "LAPS" ? Math.round(n) : kind.value === "TIME" ? Math.round(n * 60) : Math.round(n * 1000) } : null;
+    own[i] = n > 0 ? { kind: kind.value, value: lengthStored(kind.value, n) } : null;
   };
-  kind.addEventListener("change", () => { if (kind.value && !value.value) value.value = kind.value === "TIME" ? 6 : kind.value === "LAPS" ? 200 : 800; store(); });
+  kind.addEventListener("change", () => { if (kind.value && !value.value) value.value = kind.value === "TIME" ? 6 : kind.value === "LAPS" ? 200 : kind.value === "MILES" ? 500 : 800; store(); });
   value.addEventListener("input", store);
   return el("span", { class: "race-length" }, kind, value);
 }
@@ -499,17 +560,74 @@ function orderedSeries(pyramids, series) {
     .map(s => ({ ...s, crumb: p.name + " › " + s.name })));
 }
 
+// 1.3: editing a track: rename (past races keep the old name), and with layouts on, its country,
+// type and length from the coming season, or removing one that has never been on a calendar
+function trackEditor(tracks, nations, layouts, onSave) {
+  const sorted = [...tracks].sort((a, b) => a.name.localeCompare(b.name));
+  const which = el("select", { "aria-label": "Track" }, sorted.map(t => el("option", { value: t.id }, t.name)));
+  const name = el("input", { maxlength: 60 });
+  const country = el("select", {}, options(nations, n => n.code));
+  const type = el("select", {}, ["ROAD", "STREET", "OVAL"].map(t => el("option", { value: t }, t.toLowerCase())));
+  const length = numberInput(1, { step: 0.001, min: 0.1 });
+  const kind = disciplineSelect(TRACK_DISCIPLINES, "CAR");
+  const save = el("button", { type: "button" }, "Save track");
+  const remove = el("button", { type: "button", class: "ghost" }, "Remove track");
+  const note = el("p", { class: "muted", style: "grid-column:1/-1" });
+  const current = () => tracks.find(t => t.id === Number(which.value));
+  const load = () => {
+    const t = current();
+    if (!t) return;
+    name.value = t.name; country.value = t.country; type.value = t.type; length.value = (t.lengthMetres / 1000).toFixed(3);
+    kind.value = t.discipline || "CAR"; kind.disabled = t.used;   // what it's built for is fixed once it's been on a calendar
+    remove.hidden = !layouts || t.used;
+    note.textContent = (t.earlierNames.length ? "Earlier: " + t.earlierNames.join(", ") + ". " : "") + (t.used ? "Past races keep the name and layout they ran on." : "Never on a calendar, so it can be removed.");
+  };
+  which.addEventListener("change", load);
+  save.addEventListener("click", () => act(save, async () => {
+    const body = { trackId: Number(which.value), name: name.value.trim() };
+    if (layouts) Object.assign(body, { country: country.value, type: type.value, lengthMetres: Math.round(Number(length.value) * 1000) });
+    if (layouts && !current().used) body.discipline = kind.value;
+    onSave(await api("/universe/edit-track", body));
+    toast("Track saved");
+  }));
+  remove.addEventListener("click", () => {
+    const t = current();
+    if (!t || !confirm("Remove " + t.name + "?")) return;
+    act(remove, async () => { onSave(await api("/universe/remove-track", { trackId: t.id })); toast(t.name + " removed"); });
+  });
+  load();
+  if (!sorted.length) return null;
+  return el("div", {}, el("h3", {}, layouts ? "Edit a track" : "Rename a track"),
+    el("div", { class: "form" }, field("Track", which), field("Name", name),
+      layouts ? field("Country", country) : null, layouts ? field("Type", type) : null, layouts ? field("Length (km)", length) : null, layouts ? field("Built for", kind) : null,
+      note, save, layouts ? remove : null));
+}
+
 async function renderCalendars() {
   offseasonHeader("Calendars", "set next season's races. Last season's are filled in; a new series needs its own.");
-  const [suggested, universe] = await Promise.all([api("/offseason/suggested-calendars"), api("/universe")]);
+  let [suggested, universe] = await Promise.all([api("/offseason/suggested-calendars"), api("/universe")]);
   const hosts = new Set(universe.series.filter(s => s.hostSeriesId == null).map(s => s.id));   // classes race in their host's races
   const calendars = Object.fromEntries(suggested.series.filter(s => hosts.has(s.id)).map(s => [s.id, [...s.tracks]]));
   const lengths = Object.fromEntries(suggested.series.filter(s => hosts.has(s.id)).map(s => [s.id, [...s.lengths]]));
   const weekends = Object.fromEntries(suggested.series.filter(s => hosts.has(s.id)).map(s => [s.id, [...s.weekends]]));
   const guests = Object.fromEntries(suggested.series.filter(s => hosts.has(s.id)).map(s => [s.id, [...s.guests]]));
+  const names = Object.fromEntries(suggested.series.filter(s => hosts.has(s.id)).map(s => [s.id, [...s.names]]));
+  // 1.3: a series that changed what it races at the additions pause loses the races it can no longer run
+  const trackOf = Object.fromEntries(universe.tracks.map(t => [t.id, t]));
+  universe.series.filter(s => hosts.has(s.id)).forEach(s => {
+    for (let i = calendars[s.id].length - 1; i >= 0; i--)
+      if (!racesAt(s.discipline || "CAR", trackOf[calendars[s.id][i]]?.discipline || "CAR"))
+        for (const part of [calendars, lengths, weekends, guests, names]) part[s.id].splice(i, 1);
+  });
   const confirm = el("button", { type: "button" }, "Confirm calendars and run the offseason");
-  confirm.addEventListener("click", () => act(confirm, async () => { view.tab = "standings"; refresh(await api("/offseason/calendars", { calendars, lengths, weekends, guests })); }));
-  show(...calendarEditor(orderedSeries(universe.pyramids, universe.series).filter(s => hosts.has(s.id)), universe.tracks, calendars, lengths, weekends, guests), el("div", { class: "actions" }, confirm));
+  confirm.addEventListener("click", () => act(confirm, async () => { view.tab = "standings"; refresh(await api("/offseason/calendars", { calendars, lengths, weekends, guests, names })); }));
+  const nations = await nationalities();
+  const box = el("div");
+  show(box);
+  const draw = () => fill(box, ...calendarEditor(orderedSeries(universe.pyramids, universe.series).filter(s => hosts.has(s.id)), universe.tracks, calendars, lengths, weekends, guests, names), el("div", { class: "actions" }, confirm),
+    el("section", { class: "panel" }, trackEditor(universe.tracks, nations, false, next => { universe = next; draw(); })),   // renaming keeps the calendars as edited
+    addDriverPanel(universe, nations, next => { universe = next; draw(); }));
+  draw();
 }
 
 // ------------------------------------------------------------------ building a universe
@@ -534,6 +652,28 @@ async function nationalities() {
   return nationalityList;
 }
 
+// 1.3: the user's own driver (setup once drivers exist, the additions and calendars pauses).
+// Rating, prodigy and specialties are rolled like a generated driver of that age; they join as a free agent.
+function addDriverPanel(universe, nations, onAdded) {
+  if (!universe.canAddDrivers) return null;
+  const [minAge, maxAge] = universe.driverAgeRange;
+  const name = el("input", { maxlength: 60, placeholder: "Driver name" });
+  const nation = el("select", {}, options(nations, n => n.code));
+  const gender = el("select", {}, el("option", { value: "MALE" }, "Male"), el("option", { value: "FEMALE" }, "Female"));
+  const age = numberInput(16, { min: minAge, max: maxAge });
+  const add = el("button", { type: "button" }, "Add driver");
+  add.addEventListener("click", () => act(add, async () => {
+    const next = await api("/universe/add-driver", { name: name.value.trim(), nationality: nation.value, gender: gender.value, age: Number(age.value) });
+    toast(next.addedDriver.name + " added as a free agent");
+    name.value = "";
+    onAdded(next);
+  }));
+  return el("section", { class: "panel" }, el("h2", {}, "Add a driver"),
+    el("p", { class: "muted" }, "They join as a free agent for next season" + (universe.setup ? "" : " and can be signed in this offseason's market") +
+      ". Ability is rolled like a generated driver of that age, so a young one is a rookie and an older one has the expected experience."),
+    el("div", { class: "form" }, field("Name", name), field("Nationality", nation), field("Gender", gender), field("Age (" + minAge + "–" + maxAge + ")", age), add));
+}
+
 // Forms for pyramids, scoring systems, series and tracks: in setup and at the offseason's additions pause
 async function structurePanels(universe, onChange) {
   const nations = await nationalities();
@@ -549,8 +689,17 @@ async function structurePanels(universe, onChange) {
   const pPrestige = numberInput(universe.pyramids.length ? 0.8 : 1, { step: 0.01, min: 0.01, max: 1, disabled: universe.pyramids.length === 0 });
   const pyramids = el("section", { class: "panel" }, el("h2", {}, "Pyramids"),
     el("p", { class: "muted" }, "A ladder of series. The first pyramid has prestige 1; later ones sit below it. Prestige never changes."),
-    el("ul", { class: "list" }, sortedPyramids.map(p => el("li", {}, el("span", {}, el("span", { class: "code" }, p.abbreviation), el("span", { class: "name" }, p.name)),
-      el("span", { class: "muted" }, "prestige " + p.prestige)))),
+    el("ul", { class: "list" }, sortedPyramids.map(p => {
+      // 1.3: a pyramid without series can be removed (the 1.0 pyramid last)
+      const empty = !universe.series.some(s => s.pyramidId === p.id) && (p.prestige < 1 || universe.pyramids.length === 1);
+      const remove = empty ? el("button", { type: "button", class: "small ghost", "aria-label": "Remove " + p.name }, "✕") : null;
+      if (remove) remove.addEventListener("click", () => {
+        if (!confirm("Remove " + p.name + "?")) return;
+        act(remove, async () => { onChange(await api("/universe/remove-pyramid", { pyramidId: p.id })); toast(p.name + " removed"); });
+      });
+      return el("li", {}, el("span", {}, el("span", { class: "code" }, p.abbreviation), el("span", { class: "name" }, p.name)),
+        el("span", { class: "actions" }, el("span", { class: "muted" }, "prestige " + p.prestige), remove));
+    })),
     el("div", { class: "form" }, field("Name", pName), field("Prestige", pPrestige),
       submit("Add pyramid", "/universe/pyramid", () => ({ name: pName.value.trim(), prestige: Number(pPrestige.value) }))));
 
@@ -594,6 +743,8 @@ async function structurePanels(universe, onChange) {
   const rScoring = el("select", {}, options(universe.scoringSystems));
   const [rKind, rValue, rLength] = lengthInputs("DISTANCE", 300000);
   const rStages = numberInput(1, { min: 1, max: 5 });
+  const [rSpecCars, rSpecShare, rSpec] = specInputs(null);
+  const rDiscipline = disciplineSelect(SERIES_DISCIPLINES, "CAR");
   const seriesPanel = el("section", { class: "panel" }, el("h2", {}, "Series"),
     el("p", { class: "muted" }, "Tier 1 is the top of its pyramid; each lower tier needs the one above it."),
     el("ul", { class: "list" }, orderedSeries(universe.pyramids, universe.series).map(s => {
@@ -605,13 +756,13 @@ async function structurePanels(universe, onChange) {
       });
       return el("li", {},
         el("span", {}, el("span", { class: "tier" }, s.tier), " " + s.crumb),
-        el("span", { class: "actions" }, el("span", { class: "muted" }, s.carsPerTeam + " cars · " + s.minTeams + "–" + s.maxTeams + " teams · " + s.teams + " so far · " + (s.driversPerCar > 1 ? s.driversPerCar + " drivers a car · " : "") + lengthText(s) + (s.stages > 1 ? " · " + s.stages + " stages" : "") + (s.playoffs ? " · playoffs (" + s.playoffs.qualifiers + ")" : "") + (s.className ? " · class " + s.className + (s.hostSeriesId != null ? " (+" + s.paceOffsetPercent + "% lap time)" : "") : "")), remove));
+        el("span", { class: "actions" }, el("span", { class: "muted" }, s.carsPerTeam + " cars · " + s.minTeams + "–" + s.maxTeams + " teams · " + s.teams + " so far · " + (s.driversPerCar > 1 ? s.driversPerCar + " drivers a car · " : "") + lengthText(s) + disciplineText(s.discipline) + (s.stages > 1 ? " · " + s.stages + " stages" : "") + (s.playoffs ? " · playoffs (" + s.playoffs.qualifiers + ")" : "") + specText(s) + (s.className ? " · class " + s.className + (s.hostSeriesId != null ? " (+" + s.paceOffsetPercent + "% lap time)" : "") : "")), remove));
     })),
     universe.pyramids.length && universe.scoringSystems.length
       ? el("div", { class: "form" }, field("Name", rName), field("Pyramid", rPyramid), field("Tier", rTier), field("Cars per team", rCars),
-          field("Minimum teams", rMin), field("Maximum teams", rMax), field("Scoring", rScoring), field("Race length", rKind), field("Length", rValue), field("Stages (1 = none)", rStages),
-          submit("Add series", "/universe/series", () => ({ name: rName.value.trim(), pyramidId: Number(rPyramid.value), tier: Number(rTier.value), carsPerTeam: Number(rCars.value),
-            minTeams: Number(rMin.value), maxTeams: Number(rMax.value), scoringSystemId: Number(rScoring.value), stages: Number(rStages.value), ...rLength() })))
+          field("Minimum teams", rMin), field("Maximum teams", rMax), field("Scoring", rScoring), field("Race length", rKind), field("Length", rValue), field("Stages (1 = none)", rStages), field("Races", rDiscipline), rSpecCars, rSpecShare,
+          submit("Add series", "/universe/series", () => ({ discipline: rDiscipline.value, name: rName.value.trim(), pyramidId: Number(rPyramid.value), tier: Number(rTier.value), carsPerTeam: Number(rCars.value),
+            minTeams: Number(rMin.value), maxTeams: Number(rMax.value), scoringSystemId: Number(rScoring.value), stages: Number(rStages.value), specPercent: rSpec(), ...rLength() })))
       : el("p", { class: "muted" }, "Add a pyramid and a scoring system first."),
     classForm(universe, submit));
 
@@ -620,10 +771,20 @@ async function structurePanels(universe, onChange) {
   const tCountry = el("select", {}, options(nations, n => n.code));
   const tType = el("select", {}, ["ROAD", "STREET", "OVAL"].map(t => el("option", { value: t }, t.toLowerCase())));
   const tLength = numberInput(4.5, { step: 0.001, min: 0.1 });
+  const tKind = disciplineSelect(TRACK_DISCIPLINES, "CAR");
   const tracksPanel = el("section", { class: "panel" }, el("h2", {}, "Tracks"),
-    el("div", { class: "cal" }, universe.tracks.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.country), t.name, trackTag(t.type)), el("span", { class: "muted" }, (t.lengthMetres / 1000).toFixed(3) + " km")))),
-    el("div", { class: "form", style: "margin-top:12px" }, field("Name", tName), field("Country", tCountry), field("Type", tType), field("Length (km)", tLength),
-      submit("Add track", "/universe/track", () => ({ name: tName.value.trim(), country: tCountry.value, type: tType.value, lengthMetres: Math.round(Number(tLength.value) * 1000) }))));
+    el("div", { class: "cal" }, universe.tracks.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.country), t.name, trackTag(t.type), disciplineTag(t.discipline)), el("span", { class: "muted" }, (t.lengthMetres / 1000).toFixed(3) + " km")))),
+    el("p", { class: "muted" }, "Car series race on circuits, kart series on kart tracks, and motorbike series on motorbike tracks or circuits."),
+    el("div", { class: "form", style: "margin-top:12px" }, field("Name", tName), field("Country", tCountry), field("Type", tType), field("Length (km)", tLength), field("Built for", tKind),
+      submit("Add track", "/universe/track", () => ({ discipline: tKind.value, name: tName.value.trim(), country: tCountry.value, type: tType.value, lengthMetres: Math.round(Number(tLength.value) * 1000) }))),
+    universe.canEditTracks ? trackEditor(universe.tracks, nations, true, next => {
+      if (setupDraft)   // a removed track leaves the first season's draft, with its races' lengths, weeks, guests and names
+        for (const id in setupDraft.calendars)
+          for (let i = setupDraft.calendars[id].length - 1; i >= 0; i--)
+            if (!next.tracks.some(x => x.id === setupDraft.calendars[id][i]))
+              for (const part of Object.values(setupDraft)) if (Array.isArray(part[id])) part[id].splice(i, 1);
+      onChange(next);
+    }) : null);
 
   return [editPanel(universe, onChange), pyramids, scoring, seriesPanel, tracksPanel];
 }
@@ -638,13 +799,13 @@ function playoffInputs(current, preset) {
   const win = numberInput(5, { min: 0 });
   const stageWin = numberInput(1, { min: 0 });
   const seed = el("input", { placeholder: "15, 10, 8, 7, 6, 5, 4, 3, 2, 1" });
-  const fill = f => {
+  const applyFormat = f => {
     qualifiers.value = f.qualifiers; rounds.value = f.rounds.map(r => r.races + "/" + r.advancing).join(", ");
     finalRaces.value = f.finalRaces; rule.value = f.finalRule; win.value = f.winPoints; stageWin.value = f.stageWinPoints; seed.value = f.seedBonus.join(", ");
   };
-  fill(current || preset);
+  applyFormat(current || preset);
   const presetButton = el("button", { type: "button", class: "ghost" }, "NASCAR-style preset");
-  presetButton.addEventListener("click", () => fill(preset));
+  presetButton.addEventListener("click", () => applyFormat(preset));
   const details = el("div", { class: "form", style: "grid-column:1/-1" }, field("Drivers in", qualifiers), field("Rounds (races/through)", rounds),
     field("Final races", finalRaces), field("Final decided by", rule), field("Playoff points per win", win), field("Per stage win", stageWin),
     field("Seed bonus by regular-season place", seed), presetButton);
@@ -661,15 +822,34 @@ function playoffInputs(current, preset) {
 
 // A race length picker: [kind select, value input, () => { lengthKind, lengthValue in laps or metres }]
 function lengthInputs(kind, value) {
-  const kindSelect = el("select", {}, el("option", { value: "DISTANCE" }, "Distance (km)"), el("option", { value: "LAPS" }, "Laps"), el("option", { value: "TIME" }, "Time (hours)"));
+  const kindSelect = el("select", {}, el("option", { value: "DISTANCE" }, "Distance (km)"), el("option", { value: "MILES" }, "Distance (miles)"), el("option", { value: "LAPS" }, "Laps"), el("option", { value: "TIME" }, "Time (hours)"));
   kindSelect.value = kind;
-  const input = numberInput(kind === "LAPS" ? value : kind === "TIME" ? value / 60 : value / 1000, { min: 0.1, step: "any" });
-  const toValue = () => kindSelect.value === "LAPS" ? Math.round(Number(input.value)) : kindSelect.value === "TIME" ? Math.round(Number(input.value) * 60) : Math.round(Number(input.value) * 1000);
-  return [kindSelect, input, () => ({ lengthKind: kindSelect.value, lengthValue: toValue() })];
+  const input = numberInput(lengthShown(kind, value), { min: 0.1, step: "any" });
+  return [kindSelect, input, () => ({ lengthKind: kindSelect.value, lengthValue: lengthStored(kindSelect.value, Number(input.value)) })];
 }
-const lengthText = s => s.lengthKind === "LAPS" ? s.lengthValue + " laps" : s.lengthKind === "TIME" ? (s.lengthValue / 60) + (s.lengthValue === 60 ? " hour" : " hours") : s.lengthValue / 1000 + " km";
+// Race lengths are stored in laps, metres (km and miles alike) or minutes, and entered in laps, km, miles or hours
+const METRES_PER_MILE = 1609.344;
+const lengthShown = (kind, value) => kind === "LAPS" ? value : kind === "TIME" ? value / 60 : kind === "MILES" ? Math.round(value / METRES_PER_MILE * 100) / 100 : value / 1000;
+const lengthStored = (kind, n) => kind === "LAPS" ? Math.round(n) : kind === "TIME" ? Math.round(n * 60) : kind === "MILES" ? Math.round(n * METRES_PER_MILE) : Math.round(n * 1000);
+const lengthText = s => s.lengthKind === "LAPS" ? s.lengthValue + " laps" : s.lengthKind === "TIME" ? (s.lengthValue / 60) + (s.lengthValue === 60 ? " hour" : " hours")
+  : s.lengthKind === "MILES" ? lengthShown("MILES", s.lengthValue) + (s.lengthValue === 1609 ? " mile" : " miles") : s.lengthValue / 1000 + " km";
 
 // Adding a class to a series: its own teams and championship, racing in the series' races
+// Spec series: [cars field, team share field, () => specPercent or null]. Every team races the same car;
+// the share is how much of each team's own strength still shows (near 0 for a junior series like F2).
+function specInputs(current) {
+  const cars = el("select", {}, el("option", { value: "" }, "Teams build their own"), el("option", { value: "spec" }, "Spec (same car for all)"));
+  const share = numberInput(current ?? 25, { min: 0, max: 100, step: 1 });
+  const shareField = field("Team difference kept (%)", share);
+  cars.value = current == null ? "" : "spec";
+  const sync = () => { shareField.hidden = !cars.value; };
+  cars.addEventListener("change", sync);
+  sync();
+  return [field("Cars", cars), shareField, () => cars.value ? Math.max(0, Math.min(100, Math.round(Number(share.value)))) : null];
+}
+const specText = s => s.specPercent != null ? " · spec (" + s.specPercent + "% team)" : "";
+const specTag = s => s && s.specPercent != null ? el("span", { class: "badge", title: "Spec series: every team races the same car" }, "Spec") : null;
+
 function classForm(universe, submit) {
   const hosts = orderedSeries(universe.pyramids, universe.series).filter(s => s.hostSeriesId == null && !s.playoffs);
   if (!hosts.length) return null;
@@ -681,15 +861,16 @@ function classForm(universe, submit) {
   const min = numberInput(Math.max(8, universe.minTeamsFloor), { min: universe.minTeamsFloor });
   const max = numberInput(12, { min: 1 });
   const pace = numberInput(10, { min: 0, max: 99, step: 0.1 });
+  const [specCars, specShare, spec] = specInputs(null);
   const sync = () => { hostClassLabel.hidden = !!hosts.find(s => s.id === Number(host.value))?.className; };
   host.addEventListener("change", sync);
   sync();
   return el("div", {}, el("h3", {}, "Add a class"),
     el("p", { class: "muted" }, "A class races in its series' races with its own teams and title, like Hypercar and LMGT3 in one endurance race. It follows the series' calendar, race lengths, scoring and stages. Pace: how much slower its laps are."),
     el("div", { class: "form" }, field("Series", host), hostClassLabel, field("New class", name), field("Cars per team", cars),
-      field("Minimum teams", min), field("Maximum teams", max), field("Lap time slower by (%)", pace),
+      field("Minimum teams", min), field("Maximum teams", max), field("Lap time slower by (%)", pace), specCars, specShare,
       submit("Add class", "/universe/class", () => ({ hostSeriesId: Number(host.value), hostClassName: hostClass.value.trim() || null, className: name.value.trim(),
-        carsPerTeam: Number(cars.value), minTeams: Number(min.value), maxTeams: Number(max.value), paceOffsetPercent: Number(pace.value) }))));
+        carsPerTeam: Number(cars.value), minTeams: Number(min.value), maxTeams: Number(max.value), paceOffsetPercent: Number(pace.value), specPercent: spec() }))));
 }
 
 // Renaming anything, and changing a series' settings, from next season on
@@ -706,7 +887,7 @@ function editPanel(universe, onChange) {
   const kind = el("select", {}, [["series", "A series"], ["team", "A team"], ["organization", "An organization"], ["pyramid", "A pyramid"], ...(kinds.class.length ? [["class", "A class"]] : [])].map(([v, t]) => el("option", { value: v }, t)));
   const item = el("select", {});
   const newName = el("input", { maxlength: 60, placeholder: "New name" });
-  const fillItems = () => item.replaceChildren(...options(kinds[kind.value]));
+  const fillItems = () => fill(item, ...options(kinds[kind.value]));
   kind.addEventListener("change", fillItems);
   fillItems();
   const rename = el("button", { type: "button" }, "Rename");
@@ -720,25 +901,26 @@ function editPanel(universe, onChange) {
   const settings = el("div", { class: "form" });
   const drawSettings = () => {
     const s = universe.series.find(x => x.id === Number(which.value));
-    if (!s) return settings.replaceChildren();
+    if (!s) return fill(settings);
     if (s.hostSeriesId != null) {   // a class: its own cars and teams and pace; the rest follows its series
       const cars = numberInput(s.carsPerTeam, { min: 1 });
       const min = numberInput(s.minTeams, { min: universe.minTeamsFloor });
       const max = numberInput(s.maxTeams, { min: 1 });
       const pace = numberInput(s.paceOffsetPercent, { min: 0, max: 99, step: 0.1 });
       const crew = numberInput(s.driversPerCar, { min: 1, max: 3 });
+      const [specCars, specShare, spec] = specInputs(s.specPercent);
       const save = el("button", { type: "button" }, "Save changes");
       save.addEventListener("click", () => {
         if (!universe.setup && Number(cars.value) * Number(crew.value) < s.carsPerTeam * s.driversPerCar
             && !confirm("Cut " + s.name + " to " + Number(cars.value) * Number(crew.value) + " seats per team? Each team keeps its best drivers; the others lose their seats and join the market.")) return;
         act(save, async () => {
           onChange(await api("/universe/edit-series", { seriesId: s.id, carsPerTeam: Number(cars.value), minTeams: Number(min.value), maxTeams: Number(max.value),
-            scoringSystemId: s.scoringSystemId, lengthKind: s.lengthKind, lengthValue: s.lengthValue, paceOffsetPercent: Number(pace.value), driversPerCar: Number(crew.value) }));
+            scoringSystemId: s.scoringSystemId, lengthKind: s.lengthKind, lengthValue: s.lengthValue, paceOffsetPercent: Number(pace.value), driversPerCar: Number(crew.value), specPercent: spec() }));
           toast(s.name + " updated");
         });
       });
-      return settings.replaceChildren(el("p", { class: "muted", style: "grid-column:1/-1" }, "A class: its calendar, race lengths, scoring and stages follow its series."),
-        field("Cars per team", cars), field("Drivers per car", crew), field("Minimum teams", min), field("Maximum teams", max), field("Lap time slower by (%)", pace), save);
+      return fill(settings, el("p", { class: "muted", style: "grid-column:1/-1" }, "A class: its calendar, race lengths, scoring and stages follow its series."),
+        field("Cars per team", cars), field("Drivers per car", crew), field("Minimum teams", min), field("Maximum teams", max), field("Lap time slower by (%)", pace), specCars, specShare, save);
     }
     const cars = numberInput(s.carsPerTeam, { min: 1 });
     const min = numberInput(s.minTeams, { min: universe.minTeamsFloor });
@@ -749,18 +931,20 @@ function editPanel(universe, onChange) {
     const stages = numberInput(s.stages, { min: 1, max: 5 });
     const crew = numberInput(s.driversPerCar, { min: 1, max: 3 });
     const [playoffFields, playoffs] = playoffInputs(s.playoffs, universe.playoffPreset);
+    const [specCars, specShare, spec] = specInputs(s.specPercent);
+    const races = disciplineSelect(SERIES_DISCIPLINES, s.discipline);
     const save = el("button", { type: "button" }, "Save changes");
     save.addEventListener("click", () => {
       if (!universe.setup && Number(cars.value) * Number(crew.value) < s.carsPerTeam * s.driversPerCar
           && !confirm("Cut " + s.name + " to " + Number(cars.value) * Number(crew.value) + " seats per team? Each team keeps its best drivers; the others lose their seats and join the market.")) return;
       act(save, async () => {
-        onChange(await api("/universe/edit-series", { seriesId: s.id, carsPerTeam: Number(cars.value), minTeams: Number(min.value), maxTeams: Number(max.value),
-          scoringSystemId: Number(scoringSelect.value), stages: Number(stages.value), driversPerCar: Number(crew.value), playoffs: playoffs(), ...length() }));
+        onChange(await api("/universe/edit-series", { seriesId: s.id, discipline: races.value, carsPerTeam: Number(cars.value), minTeams: Number(min.value), maxTeams: Number(max.value),
+          scoringSystemId: Number(scoringSelect.value), stages: Number(stages.value), driversPerCar: Number(crew.value), playoffs: playoffs(), specPercent: spec(), ...length() }));
         toast(s.name + " updated");
       });
     });
-    settings.replaceChildren(field("Cars per team", cars), field("Minimum teams", min), field("Maximum teams", max), field("Scoring", scoringSelect),
-      field("Race length", kindSelect), field("Length", value), field("Stages (1 = none)", stages), field("Drivers per car", crew), playoffFields, save);
+    fill(settings, field("Cars per team", cars), field("Minimum teams", min), field("Maximum teams", max), field("Scoring", scoringSelect),
+      field("Race length", kindSelect), field("Length", value), field("Stages (1 = none)", stages), field("Drivers per car", crew), field("Races", races), specCars, specShare, playoffFields, save);
   };
   which.addEventListener("change", drawSettings);
   drawSettings();
@@ -775,13 +959,17 @@ function editPanel(universe, onChange) {
     settings);
 }
 
+// The first season's calendars as built so far, kept while the setup page redraws (e.g. after adding a track)
+let setupDraft = null;
+
 async function renderSetup(universe) {
   universe = universe || await api("/universe");
-  const rerender = next => { app.replaceChildren(); renderSetup(next); refreshHeaderOnly(); };
+  const rerender = next => { fill(app); renderSetup(next); refreshHeaderOnly(); };
   const nations = await nationalities();
   show(el("h1", {}, "Build your universe"),
     el("p", { class: "sub" }, "Lay out the pyramids and series, add tracks and teams, then generate the drivers. Series and teams can be removed until the drivers are generated; other additions are permanent, so take a moment over each one."));
   if (universe.drivers === 0) show(...await structurePanels(universe, rerender));
+  else show((await structurePanels(universe, rerender)).at(-1));   // the universe is fixed, but tracks can still be added
 
   // Teams
   if (universe.series.length) {
@@ -812,10 +1000,58 @@ async function renderSetup(universe) {
         });
         return el("div", { class: "cal-row" }, el("span", {}, flag(t.nationality), t.name, el("span", { class: "name" }, owner?.name || "")), remove);
       }))));
+    // 1.3: copying a team into other series (same name, nationality and organization; its own rolled rating and car)
+    let copyForm = null;
+    if (universe.canAddTeams && universe.teams.length) {
+      const sortedTeams = [...universe.teams].sort((a, b) => a.name.localeCompare(b.name) || a.seriesId - b.seriesId);
+      const crumbOf = Object.fromEntries(ordered.map(s => [s.id, s.crumb]));
+      const source = el("select", { "aria-label": "Team to copy" }, sortedTeams.map(t => el("option", { value: t.id }, t.name + " (" + (crumbOf[t.seriesId] || "") + ")")));
+      const boxes = el("div", { class: "checks", style: "grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 16px" });
+      const drawBoxes = () => {
+        const team = universe.teams.find(t => t.id === Number(source.value));
+        const sameName = new Set(universe.teams.filter(t => t.name === team.name && t.organizationId === team.organizationId).map(t => t.seriesId));
+        fill(boxes, ordered.filter(s => !sameName.has(s.id)).map(s => {
+          const box = el("input", { type: "checkbox", value: s.id, disabled: s.teams >= s.maxTeams });
+          return el("label", { class: "check" }, box, s.crumb + (s.teams >= s.maxTeams ? " (full)" : ""));
+        }));
+      };
+      source.addEventListener("change", drawBoxes);
+      drawBoxes();
+      const copy = el("button", { type: "button" }, "Copy team");
+      copy.addEventListener("click", () => act(copy, async () => {
+        const seriesIds = [...boxes.querySelectorAll("input:checked")].map(b => Number(b.value));
+        if (!seriesIds.length) throw new Error("Tick at least one series");
+        rerender(await api("/setup/copy-team", { teamId: Number(source.value), seriesIds }));
+        toast("Team copied to " + seriesIds.length + (seriesIds.length === 1 ? " series" : " series"));
+      }));
+      copyForm = el("div", { style: "margin-top:14px" }, el("h3", {}, "Copy a team to other series"),
+        el("p", { class: "muted" }, "Same name, nationality and organization, like Penske in IndyCar, NASCAR and IMSA. Each copy gets its own rolled rating and car."),
+        el("div", { class: "form" }, field("Team", source), boxes, copy));
+    }
+    // 1.3: random teams (rolled name, nationality and a new organization each), up to the series' free places
+    let randomForm = null;
+    const roomy = ordered.filter(s => s.teams < s.maxTeams);
+    if (universe.canAddTeams && roomy.length) {
+      const rSeries = el("select", { "aria-label": "Series for random teams" }, roomy.map(s => el("option", { value: s.id }, s.crumb + " (" + s.teams + "/" + s.maxTeams + ")")));
+      const room = () => { const s = roomy.find(x => x.id === Number(rSeries.value)); return s.maxTeams - s.teams; };
+      const rCount = numberInput(Math.max(1, Math.min(room(), roomy[0].minTeams - roomy[0].teams)), { min: 1, max: room() });
+      rSeries.addEventListener("change", () => { rCount.max = room(); if (Number(rCount.value) > room()) rCount.value = room(); });
+      const make = el("button", { type: "button" }, "Add random teams");
+      make.addEventListener("click", () => act(make, async () => {
+        const count = Number(rCount.value);
+        rerender(await api("/setup/random-teams", { seriesId: Number(rSeries.value), count }));
+        toast(count + (count === 1 ? " random team" : " random teams") + " added");
+      }));
+      randomForm = el("div", { style: "margin-top:14px" }, el("h3", {}, "Add random teams"),
+        el("p", { class: "muted" }, "Each gets a random nationality, a name from it and its own new organization. You can remove any you don't like."),
+        el("div", { class: "form" }, field("Series", rSeries), field("How many", rCount), make));
+    }
     show(el("section", { class: "panel" }, el("h2", {}, "Teams"),
       el("p", { class: "muted" }, "Each series needs at least its minimum. Ratings and car strengths are rolled; a new organization gets a rolled management style and starting money."),
       teamsBySeries,
-      universe.canAddTeams ? el("div", { class: "form", style: "margin-top:14px" }, field("Team name", tName), field("Series", tSeries), field("Nationality", tNation), field("Owner", tOwner), orgLabel, add) : null));
+      universe.canAddTeams ? el("div", { class: "form", style: "margin-top:14px" }, field("Team name", tName), field("Series", tSeries), field("Nationality", tNation), field("Owner", tOwner), orgLabel, add) : null,
+      randomForm,
+      copyForm));
   }
 
   // Drivers
@@ -829,17 +1065,18 @@ async function renderSetup(universe) {
       : el("p", { class: "muted" }, universe.canGenerateDrivers ? "Ready: enough drivers for every seat, reserve place and a few spare, signed by the market."
           : "Every series needs its minimum number of teams, and the universe needs at least one track."),
     universe.drivers ? null : generate));
+  const addOne = addDriverPanel(universe, nations, rerender);
+  if (addOne) show(addOne);
 
   // Calendars and the start
   if (universe.canStart) {
-    const calendars = Object.fromEntries(universe.series.filter(s => s.hostSeriesId == null).map(s => [s.id, []]));
-    const lengths = {};
-    const weekends = {};
-    const guests = {};
+    setupDraft = setupDraft || { calendars: {}, lengths: {}, weekends: {}, guests: {}, names: {} };
+    const { calendars, lengths, weekends, guests, names } = setupDraft;
+    universe.series.filter(s => s.hostSeriesId == null).forEach(s => { if (!calendars[s.id]) calendars[s.id] = []; });
     const start = el("button", { type: "button" }, "Lights out: start the first season");
-    start.addEventListener("click", () => act(start, async () => refresh(await api("/setup/start", { calendars, lengths, weekends, guests }))));
+    start.addEventListener("click", () => act(start, async () => { const next = await api("/setup/start", { calendars, lengths, weekends, guests, names }); setupDraft = null; refresh(next); }));
     show(el("h2", { style: "margin-top:24px" }, "First season calendars"),
-      ...calendarEditor(orderedSeries(universe.pyramids, universe.series).filter(s => s.hostSeriesId == null), universe.tracks, calendars, lengths, weekends, guests), el("div", { class: "actions" }, start));
+      ...calendarEditor(orderedSeries(universe.pyramids, universe.series).filter(s => s.hostSeriesId == null), universe.tracks, calendars, lengths, weekends, guests, names), el("div", { class: "actions" }, start));
   }
 }
 
@@ -915,7 +1152,7 @@ function lineChart({ labels, series, format = v => v, zero = false, reference = 
     cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
     dots.forEach((d, n) => { d.setAttribute("cx", x(i)); d.setAttribute("cy", y(series[n].values[i])); d.setAttribute("visibility", "visible"); });
     const order = series.map((s, n) => ({ s, n })).sort((a, b) => b.s.values[i] - a.s.values[i]);
-    tip.replaceChildren(el("b", {}, labels[i]), ...order.map(({ s, n }) => el("div", {},
+    fill(tip, el("b", {}, labels[i]), ...order.map(({ s, n }) => el("div", {},
       el("span", {}, series.length > 1 ? el("i", { style: `display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--series-${n + 1})` }) : null, s.name),
       el("span", {}, format(s.values[i])))));
     tip.hidden = false;
@@ -951,13 +1188,13 @@ async function renderDrivers() {
   const tabs = el("div", { class: "tabs" });
   const body = el("div", {});
   const load = async () => {
-    tabs.replaceChildren(...filters.map(([key, label]) => {
+    fill(tabs, ...filters.map(([key, label]) => {
       const b = el("button", { type: "button", "aria-selected": String(view.driverFilter === key) }, label);
       b.addEventListener("click", () => { view.driverFilter = key; load(); });
       return b;
     }));
     const rows = await api("/drivers?filter=" + view.driverFilter + "&q=" + encodeURIComponent(search.value));
-    body.replaceChildren(el("p", { class: "muted" }, rows.length + (rows.length === 1 ? " driver" : " drivers")),
+    fill(body, el("p", { class: "muted" }, rows.length + (rows.length === 1 ? " driver" : " drivers")),
       table([{ label: "No." }, { label: "Driver" }, { label: "Age", num: true }, { label: "Seat" }, { label: "Academy" }, { label: "Wins", num: true }, { label: "Titles", num: true }],
         rows.map(d => el("tr", {},
           el("td", {}, plate(d.number)),
@@ -1030,7 +1267,7 @@ async function renderTeams() {
   show(el("h1", {}, "Teams"), el("p", { class: "sub" }, link("#/orgs", "All organizations and their money →")), ...sections,
     folded.length ? el("section", { class: "panel" }, el("h2", {}, "Folded"),
       el("div", { class: "cal" }, folded.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.nationality), teamA(t.id, t.name), el("span", { class: "name" }, t.series)),
-        el("span", { class: "muted", style: "flex:0" }, t.years))))) : null);
+        el("span", { class: "muted", style: "flex:0" }, t.years + (t.shutDown ? " · shut down" : "")))))) : null);
 }
 
 // "Formerly X (2027–2029)", or nothing for a name never changed
@@ -1046,7 +1283,7 @@ async function renderTeam(id) {
     el("h1", {}, flag(t.nationality), t.name),
     formerly(t.formerNames),
     el("p", { class: "facts" }, el("span", {}, "Owned by ", orgA(t.organization.id, t.organization.name)), fact("Nationality", t.nationalityName),
-      fact("Tier", t.tier), fact("Since", t.firstSeason), fact("Folded", t.folded)),
+      fact("Tier", t.tier), fact("Since", t.firstSeason), fact(t.shutDown ? "Shut down" : "Folded", t.folded)),
     el("div", { class: "grid" },
       el("section", { class: "panel" }, el("h2", {}, "Drivers"), t.drivers.length ? el("div", { class: "chips" }, t.drivers.map(driverChip)) : el("p", { class: "muted" }, "None signed.")),
       t.reserves.length ? el("section", { class: "panel" }, el("h2", {}, "Reserves"), el("div", { class: "chips" }, t.reserves.map(driverChip))) : null),
@@ -1070,7 +1307,7 @@ async function renderOrgs() {
 
 async function renderOrg(id) {
   const o = await api("/organization?id=" + id);
-  const lines = ["Tier income", "Prize money", "Sponsorship", "Subsidies received", "Salaries", "Net"];
+  const lines = ["Tier income", "Prize money", "Sponsorship", "Subsidies received", "Salaries", "Running costs", "Net"];
   show(
     el("p", { class: "crumb" }, link("#/orgs", "Organizations")),
     el("h1", {}, o.name),
@@ -1090,7 +1327,7 @@ async function renderOrg(id) {
         el("p", { class: "crumb" }, f.year + " · net ", money(f.net, true), " · closing balance ", money(f.closingBalance), f.subsidiesPaid ? " · academy subsidies paid " : "", f.subsidiesPaid ? money(-f.subsidiesPaid) : ""),
         table([{ label: "Team" }, ...lines.map(l => ({ label: l, num: true }))],
           f.teams.map(t => el("tr", {}, el("td", {}, teamChip(t.team)), el("td", { class: "num" }, money(t.tierIncome)), el("td", { class: "num" }, money(t.prizeMoney)),
-            el("td", { class: "num" }, money(t.sponsorship)), el("td", { class: "num" }, money(t.subsidiesReceived)), el("td", { class: "num" }, money(-t.salaries)),
+            el("td", { class: "num" }, money(t.sponsorship)), el("td", { class: "num" }, money(t.subsidiesReceived)), el("td", { class: "num" }, money(-t.salaries)), el("td", { class: "num" }, money(-t.runningCosts)),
             el("td", { class: "num pts" }, money(t.net, true)))))))
         : el("p", { class: "muted" }, "No seasons settled yet. Finances are settled at the start of each offseason.")));
 }
@@ -1181,7 +1418,7 @@ function latestPanel() {
   api("/news").then(data => {
     const items = data.items.slice(-6).reverse();
     if (!items.length) { panel.remove(); return; }
-    panel.replaceChildren(el("h2", {}, "Latest", " ", link("#/news", el("span", { class: "badge" }, "All news"))), el("ul", { class: "list" }, items.map(newsItem)));
+    fill(panel, el("h2", {}, "Latest", " ", link("#/news", el("span", { class: "badge" }, "All news"))), el("ul", { class: "list" }, items.map(newsItem)));
   }).catch(() => panel.remove());
   return panel;
 }
@@ -1193,7 +1430,7 @@ async function renderNews() {
   const groups = [];
   let current = null;
   for (const item of data.items) {
-    const title = item.section === "preseason" ? "Before the season" : item.section === "champions" ? "Champions" : "Weekend " + item.round;
+    const title = item.section === "preseason" ? "Before the season" : item.section === "champions" ? "Champions" : "Week " + (item.week ?? item.round) + (item.raceDay > 1 ? " · race day " + item.raceDay : "");
     if (!current || current.title !== title) { current = { title, items: [] }; groups.push(current); }
     current.items.push(item);
   }
@@ -1224,17 +1461,20 @@ async function renderRecords() {
   const body = el("div", {}, el("p", { class: "muted" }, "Loading…"));
   const load = async () => {
     const data = await api("/records" + (filter.value ? "?series=" + filter.value : ""));
-    const board = (b, drivers) => el("section", { class: "panel" }, el("h2", {}, b.label),
+    const board = (b, drivers) => el("section", { class: "panel" }, el("h2", {}, b.label), b.note ? el("p", { class: "muted" }, b.note) : null,
       b.rows.length ? table([{ label: "" }, { label: drivers ? "Driver" : "Team" }, { label: b.label, num: true }],
         b.rows.map(r => el("tr", { class: posClass(r.place) }, el("td", { class: "pos" }, r.place),
           el("td", {}, flag(r.nationality), drivers ? driverA(r.id, el("span", { class: "code" }, r.code), el("span", { class: "name" }, r.name)) : teamA(r.id, r.name),
-            drivers && r.active ? el("span", { class: "tag road" }, "active") : null),
+            drivers && r.active ? el("span", { class: "tag road" }, "active") : null, r.detail ? el("span", { class: "muted" }, " · " + r.detail) : null),
           el("td", { class: "num pts" }, r.value))))
         : el("p", { class: "muted" }, "Nobody yet."));
-    body.replaceChildren(
+    fill(body, 
       data.singles.length ? el("section", { class: "panel flag" }, el("h2", {}, "Landmarks"),
-        el("ul", { class: "list" }, data.singles.map(r => el("li", {}, el("span", {}, el("b", {}, r.label + ": "), flag(r.driver.nationality), driverA(r.driver.id, r.driver.name)),
+        el("ul", { class: "list" }, data.singles.map(r => el("li", {}, el("span", {}, el("b", {}, r.label + (r.driver || r.team ? ": " : "")),
+            r.driver ? [flag(r.driver.nationality), driverA(r.driver.id, r.driver.name)] : r.team ? [flag(r.team.nationality), teamA(r.team.id, r.team.name)] : null),
           el("span", { class: "muted" }, r.detail))))) : el("p", { class: "muted" }, "No races yet."),
+      data.guestWins && data.guestWins.length ? el("section", { class: "panel" }, el("h2", {}, "Guest winners"),
+        el("ul", { class: "list" }, data.guestWins.map(r => el("li", {}, el("span", {}, flag(r.nationality), driverA(r.id, r.name)), el("span", { class: "muted" }, r.detail))))) : null,
       data.rivalries && data.rivalries.length ? el("section", { class: "panel" }, el("h2", {}, "Greatest rivalries"),
         el("p", { class: "muted" }, "Close fights at the front and championship one-twos, top tiers counting most."),
         el("ul", { class: "list" }, data.rivalries.map(r => el("li", {}, el("span", {}, driverChip(r.driver), " vs ", driverChip(r.rival), r.teammates ? el("span", { class: "tag road" }, "teammates") : null),
@@ -1271,7 +1511,7 @@ quitButton.addEventListener("click", async () => {
   if (!confirm("Quit the game? Your career is saved automatically.")) return;
   await act(quitButton, async () => {
     await api("/quit", {});
-    app.replaceChildren(el("h1", {}, "The game has closed"), el("p", { class: "sub" }, "You can close this tab. Run the game again to keep playing."));
+    fill(app, el("h1", {}, "The game has closed"), el("p", { class: "sub" }, "You can close this tab. Run the game again to keep playing."));
     document.getElementById("career").textContent = "";
     quitButton.hidden = true;
   });
@@ -1298,5 +1538,5 @@ themeButton.addEventListener("click", () => {
 window.addEventListener("hashchange", () => { if (state) render(); });
 
 refresh().catch(e => {
-  app.replaceChildren(el("h1", {}, "Can't reach the game"), el("p", { class: "sub" }, token ? e.message : "Open the game from the address printed in your terminal."));
+  fill(app, el("h1", {}, "Can't reach the game"), el("p", { class: "sub" }, token ? e.message : "Open the game from the address printed in your terminal."));
 });

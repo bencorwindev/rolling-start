@@ -23,6 +23,13 @@ package io.rollingstart;
 // Endurance seats (1.2): in the secondary market each shared-car team signs, with
 //   enduranceSeatChance, one driver from a series of single-driver cars whose main
 //   calendar leaves at least half the team's races free (the one it values most).
+// Pathways (1.3): a driver values the next step up their own ladder (one tier up in the
+//   pyramid where their career stands, or an academy pyramid's entry tier) at
+//   pathwayBonus more; a team values a driver from its own pyramid's lower tiers at
+//   pyramidScoutBonus more; reserve candidates from the pyramid's lower tiers, and free
+//   agents, rank reservePyramidBonus higher.
+// Development tiers (1.3): a team at tier youthTierFrom or lower values a driver under
+//   youthAgeLimit (in the coming season) at youthBonus more.
 public record MarketRules(
         double teamValuationMin,
         double teamValuationMax,
@@ -41,7 +48,32 @@ public record MarketRules(
         double reserveAskShare,
         double organizationBonus,
         double organizationLoyalty,
-        double enduranceSeatChance) {
+        double enduranceSeatChance,
+        double pathwayBonus,
+        double pyramidScoutBonus,
+        double reservePyramidBonus,
+        int youthTierFrom,
+        int youthAgeLimit,
+        double youthBonus) {
+
+    public MarketRules(double teamValuationMin, double teamValuationMax, double driverValuationMin, double driverValuationMax, double carFitBonus,
+                       double potentialWeight, double academyBonus, double barredChampionBonus, double tierScoreStep, double teamStrengthWeight,
+                       double academyLoyalty, double homeBonus, double salaryWeight, double reservePotentialWeight, double reserveAskShare,
+                       double organizationBonus, double organizationLoyalty, double enduranceSeatChance, double pathwayBonus, double pyramidScoutBonus, double reservePyramidBonus){
+        this(teamValuationMin, teamValuationMax, driverValuationMin, driverValuationMax, carFitBonus, potentialWeight, academyBonus, barredChampionBonus,
+            tierScoreStep, teamStrengthWeight, academyLoyalty, homeBonus, salaryWeight, reservePotentialWeight, reserveAskShare, organizationBonus, organizationLoyalty,
+            enduranceSeatChance, pathwayBonus, pyramidScoutBonus, reservePyramidBonus, 3, 19, 0);
+    }
+
+    // Without pathways (before 1.3)
+    public MarketRules(double teamValuationMin, double teamValuationMax, double driverValuationMin, double driverValuationMax, double carFitBonus,
+                       double potentialWeight, double academyBonus, double barredChampionBonus, double tierScoreStep, double teamStrengthWeight,
+                       double academyLoyalty, double homeBonus, double salaryWeight, double reservePotentialWeight, double reserveAskShare,
+                       double organizationBonus, double organizationLoyalty, double enduranceSeatChance){
+        this(teamValuationMin, teamValuationMax, driverValuationMin, driverValuationMax, carFitBonus, potentialWeight, academyBonus, barredChampionBonus,
+            tierScoreStep, teamStrengthWeight, academyLoyalty, homeBonus, salaryWeight, reservePotentialWeight, reserveAskShare, organizationBonus, organizationLoyalty,
+            enduranceSeatChance, 0, 0, 0, 3, 19, 0);
+    }
 
     public MarketRules(double teamValuationMin, double teamValuationMax, double driverValuationMin, double driverValuationMax, double carFitBonus,
                        double potentialWeight, double academyBonus, double barredChampionBonus, double tierScoreStep, double teamStrengthWeight,
@@ -65,9 +97,11 @@ public record MarketRules(
         if(driverValuationMin <= 0 || driverValuationMax < driverValuationMin)
             throw new IllegalArgumentException("Driver valuation range must be positive with maximum at least minimum");
         for(double weight : new double[]{carFitBonus, potentialWeight, academyBonus, barredChampionBonus, teamStrengthWeight, academyLoyalty, homeBonus, salaryWeight,
-                reservePotentialWeight, organizationBonus, organizationLoyalty})
+                reservePotentialWeight, organizationBonus, organizationLoyalty, pathwayBonus, pyramidScoutBonus, reservePyramidBonus, youthBonus})
             if(!(weight >= 0))
                 throw new IllegalArgumentException("Weights must not be negative");
+        if(youthTierFrom < 1 || youthAgeLimit < 0)
+            throw new IllegalArgumentException("Development tiers start at tier 1 or lower, and the age limit must not be negative");
         if(!(tierScoreStep > 0 && tierScoreStep <= 1))
             throw new IllegalArgumentException("Tier score step must be above 0 and at most 1");
         if(!(enduranceSeatChance >= 0 && enduranceSeatChance <= 1))
@@ -77,7 +111,7 @@ public record MarketRules(
     }
 
     public static MarketRules defaults(){
-        return new MarketRules(0.85, 1.15, 0.92, 1.08, 0.1, 0.5, 0.25, 0.1, 0.6, 0.5, 0.4, 0.1, 0.2, 0.5, 0.5, 0.08, 0.15, 0.5);   // 1.1: academy 0.25/0.4 (was 0.15/0.3), organization 0.08/0.15
+        return new MarketRules(0.85, 1.15, 0.92, 1.08, 0.1, 0.5, 0.25, 0.1, 0.6, 0.5, 0.4, 0.1, 0.2, 0.5, 0.5, 0.08, 0.15, 0.5, 0.3, 0.5, 1.0, 3, 19, 0.5);   // 1.1: academy 0.25/0.4 (was 0.15/0.3), organization 0.08/0.15; 1.3: pathways 0.3/0.5/1.0, youth
     }
 
     public double tierScore(int tier){

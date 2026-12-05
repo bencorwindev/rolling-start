@@ -69,22 +69,45 @@ public final class RookieGenerator {
         return newDriver(world, rules.rookieMinAge() + Weighted.pick(dice, rules.rookieAgeWeights()), false);
     }
 
-    // A generated driver of the given age; an experienced one (starting field) adds the
-    // progression bands' expected changes since rookie age
+    // A generated driver of the given age, rated as a rookie of rookieRatingAge would be: a
+    // younger rookie less the progression bands' expected changes up to that age; an older,
+    // experienced one (starting field) plus the expected changes since it
     Driver newDriver(World world, int age, boolean experienced){
         GenerationRules rules = world.getRules().generation();
-        int year = world.upcomingYear();
         Nationality nationality = nationality(world, rules);
         boolean female = rules.femaleShare() > 0 && dice.chance(rules.femaleShare());
+        return rolled(world, () -> names.name(nationality, female, dice), nationality, female ? Gender.FEMALE : Gender.MALE, age, experienced);
+    }
+
+    // 1.3: a driver the user names (setup once drivers exist, or the offseason's additions and
+    // calendars pauses). Rating, prodigy and specialties are rolled as for a generated driver
+    // of that age, so a young one is a rookie and an older one has the expected experience.
+    public Driver custom(World world, String name, Nationality nationality, Gender gender, int age){
+        if(name == null || name.isBlank())
+            throw new IllegalArgumentException("A driver needs a name");
+        if(nationality == null || gender == null)
+            throw new IllegalArgumentException("A driver needs a nationality and gender");
+        if(age < MIN_CUSTOM_AGE || age > MAX_CUSTOM_AGE)
+            throw new IllegalArgumentException("A new driver must be " + MIN_CUSTOM_AGE + " to " + MAX_CUSTOM_AGE);
+        String trimmed = name.trim();
+        return rolled(world, () -> trimmed, nationality, gender, age, true);
+    }
+
+    public static final int MIN_CUSTOM_AGE = 14, MAX_CUSTOM_AGE = 50;
+
+    private Driver rolled(World world, java.util.function.Supplier<String> name, Nationality nationality, Gender gender, int age, boolean experienced){
+        GenerationRules rules = world.getRules().generation();
+        int year = world.upcomingYear();
         boolean prodigy = rules.prodigyChance() > 0 && dice.chance(rules.prodigyChance());
         double rating = Weighted.clustered(dice, rules.rookieRatingCenter(), rules.rookieRatingSpread()) + (prodigy ? rules.prodigyRatingBonus() : 0);
+        for(int a = age; a < rules.rookieRatingAge(); a++)
+            rating -= world.getRules().progression().ageChange(a, prodigy);
         if(experienced)
-            for(int a = rules.rookieMinAge(); a < age; a++)
+            for(int a = rules.rookieRatingAge(); a < age; a++)
                 rating += world.getRules().progression().ageChange(a, prodigy);
         rating = Math.max(0.5, Math.min(2.5, Math.round(rating * 100.0) / 100.0));
         var adjustments = Specialties.roll(dice, world.getRules().progression());
-        String name = names.name(nationality, female, dice);
-        return world.addDriver(name, year - age, nationality, female ? Gender.FEMALE : Gender.MALE, rating, adjustments, prodigy);
+        return world.addDriver(name.get(), year - age, nationality, gender, rating, adjustments, prodigy);
     }
 
     // Half from countries already in the universe (weighted by teams and tracks), half from anywhere

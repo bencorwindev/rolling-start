@@ -125,20 +125,20 @@ public class NameAndRookieTest {
             Set<Nationality> localCountries = Set.of(Nationality.GBR, Nationality.CAN, Nationality.USA);   // teams' and tracks' countries
             for(Driver rookie : rookies){
                 int age = rookie.ageAtThisTime(YEAR + 1);
-                assertTrue(age >= 17 && age <= 21, "age " + age);
+                assertTrue(age >= 14 && age <= 16, "age " + age);   // 1.3: rookies are 14-16
                 assertEquals(YEAR + 1, rookie.getDebutSeason());
                 assertTrue(rookie.getName().contains(" "));
-                if(age >= 18 && age <= 20) mainAges++;
+                if(age == 15) mainAges++;
                 if(rookie.getGender() == Gender.FEMALE) women++;
                 if(localCountries.contains(rookie.getNationality())) local++;
                 if(rookie.isProdigy()) prodigies++;
-                else { ratingTotal += rookie.getRating(); ordinary++; assertTrue(rookie.getRating() >= 0.6 && rookie.getRating() <= 1.2, "rating " + rookie.getRating()); }
+                else { ratingTotal += rookie.getRating(); ordinary++; assertTrue(rookie.getRating() >= 0.5 && rookie.getRating() <= 1.1, "rating " + rookie.getRating()); }
             }
             assertTrue(women > 30 && women < 90, women + " women of 400");             // about 15%
             assertTrue(local > 170 && local < 270, local + " local of 400");            // about half plus chance
             assertTrue(prodigies > 5 && prodigies < 40, prodigies + " prodigies of 400");   // about 5%
-            assertTrue(mainAges > 300, mainAges + " aged 18-20");
-            assertEquals(0.9, ratingTotal / ordinary, 0.04);
+            assertTrue(mainAges > 100 && mainAges < 170, mainAges + " aged 15");   // a third
+            assertEquals(0.71, ratingTotal / ordinary, 0.05);   // 0.9 at 17, less the 0.1 a year they'd gain by then (0.6 at 14, 0.7 at 15, 0.8 at 16)
         }
     }
 }

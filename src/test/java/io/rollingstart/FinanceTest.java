@@ -37,32 +37,49 @@ public class FinanceTest {
             TestWorld w = closed();
             OrganizationFinances record = w.world.settleSeasonFinances(w.o(0), noRandom(w, w.o(0)));
             TeamFinances team = record.teams().get(0);
-            assertEquals(1_000_000, team.tierIncome());                 // 2 x threshold
+            assertEquals(800_000, team.tierIncome());                   // 1.6 x threshold
             assertEquals(750_000, team.prizeMoney());                   // 1.5 x threshold for the champion
-            assertEquals(87_500, team.guaranteedSponsorship());         // 5% of $1.75M
+            assertEquals(77_500, team.guaranteedSponsorship());         // 5% of $1.55M
             assertEquals(0, team.payDriverSponsorship());
-            assertEquals(175_000, team.resultsSponsorship());           // the full 10% for 1st
+            assertEquals(155_000, team.resultsSponsorship());           // the full 10% for 1st
             assertEquals(400_000, team.salaries());
-            assertEquals(1_612_500, record.net());
-            assertEquals(11_612_500, record.closingBalance());
-            assertEquals(11_612_500, w.orgs.get(0).getBalance());
+            assertEquals(575_000, team.runningCosts());                 // 0.65 + 0.25 x 2 cars = 1.15 x threshold
+            assertEquals(807_500, record.net());
+            assertEquals(10_807_500, record.closingBalance());
+            assertEquals(10_807_500, w.orgs.get(0).getBalance());
+        }
+        @Test void runningCostsGrowWithCars(){
+            EconomyRules economy = EconomyRules.defaults();
+            assertEquals(450_000, economy.runningCosts(500_000, 1));
+            assertEquals(575_000, economy.runningCosts(500_000, 2));
+            assertEquals(825_000, economy.runningCosts(500_000, 4));
+            assertThrows(IllegalArgumentException.class, () -> economy.runningCosts(500_000, 0));
+        }
+        @Test void oneCarCostsLessInTheBooks(){
+            TestWorld w = TestWorld.sharedCars();   // one car a team, two drivers in it
+            w.signFullGrid();
+            w.start(1);
+            w.defaultLineups();
+            new io.rollingstart.engine.RaceSimulator(new RandomDiceRoller(new Random(8))).runRace(w.world, w.formula.getId());
+            w.world.closeSeason(new RandomDiceRoller(new Random(1)));
+            assertEquals(450_000, w.world.settleSeasonFinances(w.o(0), noRandom(w, w.o(0))).teams().get(0).runningCosts());
         }
         @Test void lowerPlacesEarnLess(){
             TestWorld w = closed();
             TeamFinances second = w.world.settleSeasonFinances(w.o(1), noRandom(w, w.o(1))).teams().get(0);
             assertEquals(687_500, second.prizeMoney());                 // 0.125 less per place
-            assertEquals(84_375, second.resultsSponsorship());          // half of 10% of $1,687,500
+            assertEquals(74_375, second.resultsSponsorship());          // half of 10% of $1,487,500
             TeamFinances last = w.world.settleSeasonFinances(w.o(2), noRandom(w, w.o(2))).teams().get(0);
             assertEquals(625_000, last.prizeMoney());
             assertEquals(0, last.resultsSponsorship());
         }
         @Test void randomSponsorshipWithinTenPercent(){
             TestWorld w = closed();
-            assertEquals(175_000, w.world.maxRandomSponsorship(w.t(0), YEAR));
-            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.settleSeasonFinances(w.o(0), Map.of(w.t(0), 175_001L)));
-            assertEquals("Team 0's random sponsorship must be between 0 and $175000", e.getMessage());
+            assertEquals(155_000, w.world.maxRandomSponsorship(w.t(0), YEAR));
+            Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.settleSeasonFinances(w.o(0), Map.of(w.t(0), 155_001L)));
+            assertEquals("Team 0's random sponsorship must be between 0 and $155000", e.getMessage());
             assertThrows(IllegalArgumentException.class, () -> w.world.settleSeasonFinances(w.o(0), Map.of()));
-            assertEquals(175_000, w.world.settleSeasonFinances(w.o(0), Map.of(w.t(0), 175_000L)).teams().get(0).randomSponsorship());
+            assertEquals(155_000, w.world.settleSeasonFinances(w.o(0), Map.of(w.t(0), 155_000L)).teams().get(0).randomSponsorship());
         }
         @Test void payDriverBringsSponsorship(){
             TestWorld w = new TestWorld();
@@ -70,7 +87,7 @@ public class FinanceTest {
             for(int i = 1; i < 6; i++)
                 w.signRace(w.d(i), w.t(i / 2), 1);
             closed(w);
-            assertEquals(87_500, w.world.settleSeasonFinances(w.o(0), noRandom(w, w.o(0))).teams().get(0).payDriverSponsorship());
+            assertEquals(77_500, w.world.settleSeasonFinances(w.o(0), noRandom(w, w.o(0))).teams().get(0).payDriverSponsorship());
         }
         @Test void partSeasonsPayTheirShare(){
             TestWorld w = TestWorld.strugglingDriverOne();
@@ -109,7 +126,7 @@ public class FinanceTest {
             TestWorld w = closed();
             List<OrganizationFinances> records = new FinanceEngine(new FixedDiceRoller().fractions(0.5, 0.0, 0.999)).settle(w.world);
             assertEquals(3, records.size());
-            assertEquals(87_500, records.get(0).teams().get(0).randomSponsorship());
+            assertEquals(77_500, records.get(0).teams().get(0).randomSponsorship());
             assertEquals(2, w.world.advanceOffseason());
         }
     }

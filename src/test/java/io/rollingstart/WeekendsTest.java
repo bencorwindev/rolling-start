@@ -43,16 +43,20 @@ public class WeekendsTest {
             assertTrue(season.trackFor(w.formula.getId(), 2).isEmpty());
             assertEquals(OptionalLong.of(w.oval.getId()), season.trackFor(w.formula.getId(), 4));
         }
-        @Test void weekendsMustRiseAndFitTheSeason(){
+        @Test void weeksMustBeInOrderAndFitTheSeason(){
             TestWorld w = new TestWorld();
             Exception e = assertThrows(IllegalArgumentException.class, () -> w.world.setCalendars(Map.of(w.formula.getId(), List.of(w.road.getId(), w.road.getId())),
-                Map.of(), Map.of(w.formula.getId(), List.of(3, 3))));
-            assertEquals("Series 0's races must be on rising weekends, one race a weekend", e.getMessage());
+                Map.of(), Map.of(w.formula.getId(), List.of(3, 2))));
+            assertEquals("Series 0's races must be in week order", e.getMessage());
             Exception late = assertThrows(IllegalArgumentException.class, () -> w.world.setCalendars(Map.of(w.formula.getId(), List.of(w.road.getId())),
                 Map.of(), Map.of(w.formula.getId(), List.of(53))));
-            assertEquals("A season has at most 52 weekends", late.getMessage());
+            assertEquals("Weeks run from 1 to 52", late.getMessage());
             assertThrows(IllegalArgumentException.class, () -> w.world.setCalendars(Map.of(w.formula.getId(), List.of(w.road.getId())),
                 Map.of(), Map.of(w.formula.getId(), List.of(1, 2))));
+            List<Long> five = java.util.Collections.nCopies(5, w.road.getId());
+            Exception crowded = assertThrows(IllegalArgumentException.class, () -> w.world.setCalendars(Map.of(w.formula.getId(), five),
+                Map.of(), Map.of(w.formula.getId(), List.of(4, 4, 4, 4, 4))));
+            assertEquals("Series 0 has more than 4 races in week 4", crowded.getMessage());
         }
         @Test void withoutWeekendsSeriesRaceOnTheFirstOnes(){
             TestWorld w = new TestWorld();

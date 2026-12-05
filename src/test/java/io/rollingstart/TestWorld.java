@@ -409,7 +409,7 @@ final class TestWorld {
         List<Car> cars = new ArrayList<>();
         for(Team team : world.activeTeamsIn(seriesId)){
             Lineup lineup = world.lineupOf(team.getId(), season.getYear(), round).orElseThrow();
-            TeamRatingSnapshot teamRating = season.startingTeamRating(team.getId()).orElseThrow();
+            TeamRatingSnapshot teamRating = world.carRating(season, team.getId(), seriesId);
             for(long driverId : lineup.drivers()){
                 int[] roll = rolls.getOrDefault(driverId, new int[]{50, 50});
                 cars.add(new Car(driverId, team.getId(), season.startingDriverRating(driverId).getAsDouble(),

@@ -83,6 +83,11 @@ final class NewsViews {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("section", item.section);
             row.put("round", item.round == 0 ? null : item.round);
+            if(item.round != 0 && season.isPresent()){   // label rounds by week; a doubled week's later race days say which
+                int week = season.get().weekOf(item.round);
+                row.put("week", week);
+                row.put("raceDay", season.get().hasDoubledWeeks() ? item.round - firstRoundOfWeek(season.get(), week) + 1 : 1);
+            }
             row.put("headline", item.headline);
             row.put("drivers", item.drivers);
             row.put("teams", item.teams);
@@ -97,6 +102,13 @@ final class NewsViews {
             case "round" -> 1;
             default -> 2;
         };
+    }
+
+    private static int firstRoundOfWeek(Season season, int week){
+        int round = 1;
+        while(round < season.roundCount() && season.weekOf(round) < week)
+            round++;
+        return round;
     }
 
     private static Item add(List<Item> items, String section, int round, int order, String headline){
@@ -149,7 +161,10 @@ final class NewsViews {
         for(Team t : world.teams()){
             if(t.getStatus() == TeamStatus.FOLDED && t.getFoldedSeason() == closed){
                 boolean orgGone = !world.organization(t.getOrganizationId()).isActive();
-                add(items, "preseason", 0, 5, t.getName(closed) + (orgGone ? " folds as " + world.organization(t.getOrganizationId()).getName(closed) + " closes" : " is cut by " + world.organization(t.getOrganizationId()).getName(closed) + " to save money"))
+                String owner = world.organization(t.getOrganizationId()).getName(closed);
+                String line = t.isShutDown() ? (orgGone ? " is shut down as " + owner + " closes" : " is shut down by " + owner)
+                    : (orgGone ? " folds as " + owner + " closes" : " is cut by " + owner + " to save money");
+                add(items, "preseason", 0, 5, t.getName(closed) + line)
                     .teams.add(BrowseViews.teamLink(world, t.getId(), closed));
             }
             if(t.getFirstSeason() == year && year != world.getFirstYear())
@@ -223,7 +238,8 @@ final class NewsViews {
         for(int i = 0; i < results.size(); i++){
             RaceResult r = results.get(i);
             int round = r.getRound();
-            String track = world.track(r.getTrackId()).getName();
+            String track = world.raceName(r.getSeriesId(), r.getSeason(), r.getRound())   // "at the Indianapolis 500", or "at <track>"
+                .map(n -> n.regionMatches(true, 0, "the ", 0, 4) ? n : "the " + n).orElse(world.track(r.getTrackId()).getName(r.getSeason()));
             for(RaceEntry e : r.getEntries())
                 points.merge(e.driverId(), e.points(), Integer::sum);
             Optional<RaceEntry> winner = r.winner().filter(w -> w.status().isClassified());

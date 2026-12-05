@@ -7,6 +7,8 @@ import java.math.RoundingMode;
 // fractions (0.05 = 5%). Results are rounded half up to whole dollars.
 // A team's debt threshold depends on its tier: lowestTierDebtThreshold at its
 // pyramid's lowest tier, doubling for each tier up.
+// Running costs, paid by every team that raced: the threshold x (runningCostBase +
+// runningCostPerCar x the series' cars per team), so 1.15x the threshold at two cars.
 public record EconomyRules(
         long lowestTierDebtThreshold,
         double tierIncomeMultiplier,
@@ -17,7 +19,9 @@ public record EconomyRules(
         double maxResultsSponsorship,
         double maxRandomSponsorship,
         double minimumSalaryShare,
-        double reserveSalaryMinShare) {
+        double reserveSalaryMinShare,
+        double runningCostBase,
+        double runningCostPerCar) {
 
     public EconomyRules {
         if(lowestTierDebtThreshold < 1)
@@ -31,6 +35,8 @@ public record EconomyRules(
         share(maxRandomSponsorship, "Random sponsorship");
         share(minimumSalaryShare, "Minimum salary share");
         share(reserveSalaryMinShare, "Reserve salary share");
+        nonNegative(runningCostBase, "Running cost base");
+        nonNegative(runningCostPerCar, "Running cost per car");
     }
 
     private static void nonNegative(double value, String label){
@@ -43,7 +49,7 @@ public record EconomyRules(
     }
 
     public static EconomyRules defaults(){
-        return new EconomyRules(500_000, 2.0, 1.5, 0.125, 0.05, 0.05, 0.10, 0.10, 0.80, 0.5);
+        return new EconomyRules(500_000, 1.6, 1.5, 0.125, 0.05, 0.05, 0.10, 0.10, 0.80, 0.5, 0.65, 0.25);
     }
 
     // Debt threshold for a team at `tier` in a pyramid whose lowest tier is `lowestTier`
@@ -54,6 +60,14 @@ public record EconomyRules(
         for(int step = tier; step < lowestTier; step++)
             threshold = Math.multiplyExact(threshold, 2L);
         return threshold;
+    }
+
+    // A season's running costs for a team with `carsPerTeam` cars
+    public long runningCosts(long threshold, int carsPerTeam){
+        if(carsPerTeam < 1)
+            throw new IllegalArgumentException("Cars per team must be at least 1");
+        return round(BigDecimal.valueOf(threshold).multiply(BigDecimal.valueOf(runningCostBase)
+            .add(BigDecimal.valueOf(runningCostPerCar).multiply(BigDecimal.valueOf(carsPerTeam)))));
     }
 
     public long tierIncome(long threshold){

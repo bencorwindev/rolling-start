@@ -148,7 +148,7 @@ public class ContractEngineTest {
         }
         @Test void teamLetsDriverGo(){
             TestWorld w = oneExpiring(1, 0, 1, 2, 3, 4, 5);
-            assertEquals(List.of(), new ContractEngine(new FixedDiceRoller().fractions(0.75)).reSign(w.world));
+            assertEquals(List.of(), new ContractEngine(new FixedDiceRoller().fractions(0.9)).reSign(w.world));   // 0.78 + 0.10
             assertTrue(w.world.raceContractOf(w.d(1), YEAR + 1, 1).isEmpty());
         }
         @Test void driverRefuses(){
@@ -156,11 +156,11 @@ public class ContractEngineTest {
             assertEquals(List.of(), new ContractEngine(new FixedDiceRoller().fractions(0.65, 0.05)).reSign(w.world));
         }
         @Test void poorResultsLowerTheChance(){
-            // Driver 0: expected 1st, finished 6th: 0.60 - 0.30 (capped) + 0.10 = 0.40
+            // Driver 0: expected 1st, finished 6th: 0.78 - 0.30 (capped) + 0.10 = 0.58
             TestWorld kept = oneExpiring(0, 5, 4, 3, 2, 1, 0);
             assertEquals(1, new ContractEngine(new FixedDiceRoller().fractions(0.35, 0.5, 0.9).rolls(1)).reSign(kept.world).size());
             TestWorld released = oneExpiring(0, 5, 4, 3, 2, 1, 0);
-            assertEquals(0, new ContractEngine(new FixedDiceRoller().fractions(0.45)).reSign(released.world).size());
+            assertEquals(0, new ContractEngine(new FixedDiceRoller().fractions(0.6)).reSign(released.world).size());
         }
         @Test void veteransAreRarelyKept(){
             TestWorld w = new TestWorld();

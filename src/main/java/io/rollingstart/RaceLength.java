@@ -1,12 +1,13 @@
 package io.rollingstart;
 
 // How long a race is: a set number of laps; a set distance in metres, run as the
-// fewest whole laps that cover it; or a set time in minutes, run as the whole laps
+// fewest whole laps that cover it (entered and shown in km, or in miles); or a set time in minutes, run as the whole laps
 // an average leader completes in it (the lap time comes from TimingRules).
 public record RaceLength(Kind kind, int value) {
     public enum Kind {
         LAPS,
         DISTANCE,
+        MILES,   // a distance like DISTANCE, still stored in metres, but entered and shown in miles
         TIME
     }
 
@@ -28,6 +29,11 @@ public record RaceLength(Kind kind, int value) {
     // For user input: a distance in kilometres, stored in metres
     public static RaceLength distanceKm(double km){
         return distance(Distances.kmToMetres(km));
+    }
+
+    // For user input: a distance in miles, stored in metres
+    public static RaceLength miles(double miles){
+        return new RaceLength(Kind.MILES, Distances.milesToMetres(miles));
     }
 
     public static RaceLength minutes(int minutes){
@@ -56,6 +62,9 @@ public record RaceLength(Kind kind, int value) {
         return switch(kind){
             case LAPS -> value;
             case DISTANCE -> value / trackLengthMetres + (value % trackLengthMetres == 0 ? 0 : 1);   // round up to whole laps
+            // Mile tracks are kept to the nearest metre (2.5 miles is 4023.36 m, kept as 4023), so each lap may
+            // be up to half a metre longer than stored: 500 miles at Daytona is 200 laps, not 201
+            case MILES -> (int) Math.ceil(value / (trackLengthMetres + 0.5));
             case TIME -> (int) Math.max(1, Math.floor(value * 60_000.0 / lapMillis + 1e-9));   // a lap ending on the hour counts
         };
     }
@@ -65,6 +74,7 @@ public record RaceLength(Kind kind, int value) {
         return switch(kind){
             case LAPS -> value + " laps";
             case DISTANCE -> Distances.formatKm(value);
+            case MILES -> Distances.formatMiles(value);
             case TIME -> value % 60 == 0 ? (value / 60) + (value == 60 ? " hour" : " hours") : value >= 60 ? (value / 60) + " h " + (value % 60) + " min" : value + " minutes";
         };
     }

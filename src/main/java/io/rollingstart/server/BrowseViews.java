@@ -179,6 +179,7 @@ final class BrowseViews {
             row.put("organization", orgLink(world, team.getOrganizationId()));
             row.put("active", team.getStatus() == TeamStatus.ACTIVE);
             row.put("years", team.getFirstSeason() + "–" + (team.getStatus() == TeamStatus.ACTIVE ? "" : team.getFoldedSeason()));
+            row.put("shutDown", team.isShutDown());
             rows.add(row);
         }
         return rows;
@@ -202,6 +203,7 @@ final class BrowseViews {
         view.put("formerNames", formerNames(team.getEarlierNames(), team.getFirstSeason()));
         view.put("firstSeason", team.getFirstSeason());
         view.put("folded", team.getStatus() == TeamStatus.ACTIVE ? null : team.getFoldedSeason());
+        view.put("shutDown", team.isShutDown());
         view.put("drivers", world.raceDriversOf(teamId, year, round).stream().map(d -> driverLink(world, d)).toList());
         view.put("reserves", world.reservesOf(teamId, year, round).stream().map(d -> driverLink(world, d)).toList());
 
@@ -275,6 +277,7 @@ final class BrowseViews {
                 line.put("sponsorship", t.guaranteedSponsorship() + t.payDriverSponsorship() + t.resultsSponsorship() + t.randomSponsorship());
                 line.put("salaries", t.salaries());
                 line.put("subsidiesReceived", t.subsidiesReceived());
+                line.put("runningCosts", t.runningCosts());
                 line.put("income", t.income());
                 line.put("net", t.net());
                 lines.add(line);

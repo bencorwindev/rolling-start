@@ -140,10 +140,27 @@ public final class OffseasonRunner {
         return advance(world);
     }
 
-    // Last season's race weekends, for the series that raced (they go with the suggested calendars)
+    // As above, with names for some races (series ID to weekend to name; the rest take their track's name)
+    public Pause confirmCalendars(World world, Map<Long, List<Long>> calendars, Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths, Map<Long, List<Integer>> weekends,
+                                  Map<Long, java.util.Set<Integer>> openToGuests, Map<Long, Map<Integer, String>> raceNames){
+        requireStep(world, 5);
+        world.setCalendars(calendars, raceLengths, weekends, openToGuests);
+        world.setRaceNames(raceNames);
+        world.advanceOffseason();
+        return advance(world);
+    }
+
+    // Last season's race names (they go with the suggested calendars and weekends)
+    public static Map<Long, Map<Integer, String>> suggestedRaceNames(World world){
+        Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
+        return world.raceNamesOf(last.getYear());
+    }
+
+    // Last season's race weeks, for the series that raced (they go with the suggested calendars; the
+    // same weeks give the same rounds, so last season's lengths, guest races and names still fit)
     public static Map<Long, List<Integer>> suggestedWeekends(World world){
         Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
-        return Map.copyOf(last.getWeekends());
+        return Map.copyOf(last.getWeeks());
     }
 
     public Pause confirmCalendars(World world, Map<Long, List<Long>> calendars, Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths, Map<Long, List<Integer>> weekends){

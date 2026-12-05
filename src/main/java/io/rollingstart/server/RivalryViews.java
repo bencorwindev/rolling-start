@@ -183,7 +183,7 @@ final class RivalryViews {
             line.put("points", points);
             lines.add(line);
         }
-        List<String> races = results.stream().map(r -> "R" + r.getRound() + " " + world.track(r.getTrackId()).getName()).toList();
+        List<String> races = results.stream().map(r -> "R" + r.getRound() + " " + world.raceTitle(r)).toList();
         return Map.of("races", races, "lines", lines);
     }
 }

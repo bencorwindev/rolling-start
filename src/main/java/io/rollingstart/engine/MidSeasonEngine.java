@@ -124,8 +124,8 @@ public final class MidSeasonEngine {
                 if(team.getStatus() != io.rollingstart.TeamStatus.ACTIVE)
                     continue;
                 Series own = world.series(team.getSeriesId());
-                if(world.hostOf(own.getId()).getId() == world.hostOf(host.getId()).getId())
-                    continue;
+                if(world.hostOf(own.getId()).getId() == world.hostOf(host.getId()).getId() || world.discipline(own.getId()) != world.discipline(host.getId()))
+                    continue;   // 1.3: guests race the same discipline
                 if(season.getCalendars().containsKey(own.getId()) && season.trackFor(own.getId(), round).isPresent())
                     continue;   // its own series races this weekend
                 if(world.organization(team.getOrganizationId()).getBalance() < 0)

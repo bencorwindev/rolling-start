@@ -146,6 +146,50 @@ public class TeamGeneratorTest {
             assertThrows(IllegalStateException.class, () -> generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Gamma", Nationality.FRA, "Gamma Group")));
             assertEquals(organizations, world.organizations().size());   // a full series leaves no organization behind
         }
+        // 1.3: the same team in other series, under its organization, each copy rolled on its own
+        @Test void aTeamCanBeCopiedToOtherSeries(){
+            World world = new World(Rules.defaults(), YEAR);
+            Pyramid pyramid = world.addPyramid("World", 1.0);
+            Pyramid sports = world.addPyramid("Sports", 0.7);
+            ScoringSystem simple = world.addScoringSystem("Simple", List.of(10, 6, 4), 0, 0, 0);
+            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId(), RaceLength.laps(10));
+            Series stock = world.addSeries("Stock", sports.getID(), 1, 2, 3, 5, simple.getId(), RaceLength.laps(10));
+            Series full = world.addSeries("Full", pyramid.getID(), 2, 2, 3, 3, simple.getId(), RaceLength.laps(10));
+            TeamGenerator generator = new TeamGenerator(new RandomDiceRoller(new Random(7)));
+            Team penske = generator.foundStartingTeam(world, formula.getId(), TeamDetails.withNewOrganization("Penske", Nationality.USA, "Penske Group"));
+            for(int i = 0; i < 3; i++)
+                generator.foundStartingTeam(world, full.getId(), TeamDetails.withNewOrganization("Filler " + i, Nationality.GBR, "Filler " + i));
+            int teams = world.teams().size();
+            assertThrows(IllegalStateException.class, () -> generator.copyStartingTeam(world, penske.getId(), List.of(stock.getId(), full.getId())));
+            assertEquals(teams, world.teams().size());   // nothing founded when one series is full
+            assertThrows(IllegalArgumentException.class, () -> generator.copyStartingTeam(world, penske.getId(), List.of(formula.getId())));
+            List<Team> copies = generator.copyStartingTeam(world, penske.getId(), List.of(stock.getId()));
+            Team copy = copies.get(0);
+            assertEquals("Penske", copy.getName());
+            assertEquals(Nationality.USA, copy.getNationality());
+            assertEquals(penske.getOrganizationId(), copy.getOrganizationId());
+            assertEquals(stock.getId(), copy.getSeriesId());
+        }
+        // 1.3: random starting teams, each with its own new organization, up to the series' room
+        @Test void randomTeamsFillUpToTheMaximum(){
+            World world = new World(Rules.defaults(), YEAR);
+            Pyramid pyramid = world.addPyramid("World", 1.0);
+            ScoringSystem simple = world.addScoringSystem("Simple", List.of(10, 6, 4), 0, 0, 0);
+            Series formula = world.addSeries("Formula", pyramid.getID(), 1, 2, 3, 5, simple.getId(), RaceLength.laps(10));
+            TeamGenerator generator = new TeamGenerator(new RandomDiceRoller(new Random(3)));
+            assertThrows(IllegalStateException.class, () -> generator.randomStartingTeams(world, formula.getId(), 6, TestWorld.NAMES));
+            assertThrows(IllegalArgumentException.class, () -> generator.randomStartingTeams(world, formula.getId(), 0, TestWorld.NAMES));
+            assertEquals(0, world.teams().size());
+            List<Team> teams = generator.randomStartingTeams(world, formula.getId(), 5, TestWorld.NAMES);
+            assertEquals(5, world.activeTeamsIn(formula.getId()).size());
+            assertEquals(5, world.organizations().size());
+            assertEquals(5, teams.stream().map(Team::getName).distinct().count());
+            for(Team t : teams){
+                assertTrue(t.getName().contains(" Racing"), t.getName());
+                assertTrue(world.organization(t.getOrganizationId()).getName().contains(" Motorsport"));
+            }
+            assertThrows(IllegalStateException.class, () -> generator.randomStartingTeams(world, formula.getId(), 1, TestWorld.NAMES));
+        }
         @Test void removingAStartingTeamRenumbersTheRest(){
             World world = new World(Rules.defaults(), YEAR);
             Pyramid pyramid = world.addPyramid("World", 1.0);

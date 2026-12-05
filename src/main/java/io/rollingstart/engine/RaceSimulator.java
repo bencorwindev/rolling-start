@@ -85,15 +85,14 @@ public final class RaceSimulator {
         RaceRules raceRules = world.getRules().race();
         TimingRules timing = world.getRules().timing();
         int totalLaps = world.totalLapsFor(seriesId, year, round);
-        double distanceKm = (double) totalLaps * track.getLengthMetres() / 1000.0;
+        double distanceKm = (double) totalLaps * track.getLengthMetres(year) / 1000.0;
         List<Integer> stageEnds = Series.stageEndLaps(series.getStages(), totalLaps);
 
         List<Car> cars = new ArrayList<>();
         for(Team team : world.activeTeamsIn(seriesId)){
             Lineup lineup = world.lineupOf(team.getId(), year, round)
                 .orElseThrow(() -> new IllegalStateException("Team " + team.getId() + " has no lineup for round " + round));
-            TeamRatingSnapshot teamRating = season.startingTeamRating(team.getId())
-                .orElseThrow(() -> new IllegalStateException("Team " + team.getId() + " has no starting rating"));
+            TeamRatingSnapshot teamRating = world.carRating(season, team.getId(), seriesId);   // a spec series' common car
             // Shared cars: car k's crew sits in seats (k-1)·D to k·D-1; a crew with nobody doesn't start
             int perCar = series.getDriversPerCar();
             List<java.util.OptionalLong> seats = lineup.getSeats();
@@ -111,20 +110,19 @@ public final class RaceSimulator {
                         long driverId = seats.get(i).getAsLong();
                         double driverRating = season.startingDriverRating(driverId)
                             .orElseThrow(() -> new IllegalStateException("Driver " + driverId + " has no starting rating"));
-                        crew.add(new Member(driverId, driverRating, world.driver(driverId).getTrackAdjustments().getAdjustment(track.getTrackType())));
+                        crew.add(new Member(driverId, driverRating, world.driver(driverId).getTrackAdjustments().getAdjustment(track.getTrackType(year))));
                     }
                 if(!crew.isEmpty())
-                    cars.add(new Car(crew, perCar == 1 ? 0 : first / perCar + 1, team.getId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType())));
+                    cars.add(new Car(crew, perCar == 1 ? 0 : first / perCar + 1, team.getId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType(year))));
             }
         }
         // Guest entries: one car each, with a driver from another series
         for(io.rollingstart.GuestEntry guest : world.guestEntries(seriesId, year, round)){
-            TeamRatingSnapshot teamRating = season.startingTeamRating(guest.teamId())
-                .orElseThrow(() -> new IllegalStateException("Team " + guest.teamId() + " has no starting rating"));
+            TeamRatingSnapshot teamRating = world.carRating(season, guest.teamId(), seriesId);   // a guest in a spec series races the spec car
             double driverRating = season.startingDriverRating(guest.driverId())
                 .orElseThrow(() -> new IllegalStateException("Driver " + guest.driverId() + " has no starting rating"));
-            cars.add(new Car(List.of(new Member(guest.driverId(), driverRating, world.driver(guest.driverId()).getTrackAdjustments().getAdjustment(track.getTrackType()))),
-                0, guest.teamId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType())));
+            cars.add(new Car(List.of(new Member(guest.driverId(), driverRating, world.driver(guest.driverId()).getTrackAdjustments().getAdjustment(track.getTrackType(year)))),
+                0, guest.teamId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType(year))));
         }
         if(cars.isEmpty())
             throw new IllegalStateException(series.getName() + " has no drivers in round " + round);
@@ -155,7 +153,7 @@ public final class RaceSimulator {
             car.points = (car.status.isClassified() ? scoring.pointsForPosition(car.position) : 0)
                 + (car.gridPosition == 1 ? scoring.getPoleBonus() : 0) + (car.fastestLap ? scoring.getFastestLapBonus() : 0) + car.stagePoints;
         assignLaps(order, totalLaps, timing, stageEnds.isEmpty());
-        assignTimes(order, totalLaps, world.lapMillisFor(seriesId, track), timing);
+        assignTimes(order, totalLaps, world.lapMillisFor(seriesId, track, year), timing);
 
         return world.addRaceResult(seriesId, order.stream().flatMap(c -> c.toEntries().stream()).toList());
     }

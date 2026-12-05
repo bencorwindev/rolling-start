@@ -143,6 +143,88 @@ public class SaveUpgradeTest {
         assertEquals(java.util.List.of(4, 4, 3, 3, 2, 2, 1, 0), loaded.getRules().academy().offersByStyle());
     }
 
+    // Format 8 had no running costs; 1.3 adds them and caps the balances that piled up without them
+    @Test void formatEightSavesGetRunningCostsAndCappedBalances() throws Exception {
+        TestWorld w = new TestWorld();
+        w.signFullGrid();
+        w.start(1);
+        w.runRound(0, 1, 2, 3, 4, 5);
+        w.world.closeSeason(new RandomDiceRoller(new java.util.Random(1)));
+        w.world.settleSeasonFinances(w.o(0), java.util.Map.of(w.t(0), 0L));
+        long before = w.world.organization(w.o(0)).getBalance();
+        JsonObject root = JsonParser.parseString(new Gson().toJson(w.world.toSave())).getAsJsonObject();
+        World current = new JsonWorldStore().load(write(root.deepCopy(), "Nine"));
+        assertEquals(before, current.organization(w.o(0)).getBalance());   // today's saves keep their money
+
+        root.addProperty("format", 8);
+        root.getAsJsonObject("rules").getAsJsonObject("economy").remove("runningCostBase");
+        root.getAsJsonObject("rules").getAsJsonObject("economy").remove("runningCostPerCar");
+        for(JsonElement f : root.getAsJsonArray("finances"))
+            for(JsonElement t : f.getAsJsonObject().getAsJsonArray("teams"))
+                t.getAsJsonObject().remove("runningCosts");
+        World loaded = new JsonWorldStore().load(write(root, "Eight"));
+        assertEquals(0.65, loaded.getRules().economy().runningCostBase());
+        assertEquals(0.25, loaded.getRules().economy().runningCostPerCar());
+        assertEquals(0, loaded.financesFor(w.o(0), YEAR).get().teams().get(0).runningCosts());
+        for(Organization o : loaded.organizations())
+            assertEquals(3 * loaded.organizationDebtThreshold(o.getId()), o.getBalance());   // $10M+ down to 3 x $500k
+    }
+
+    // Format 9 had tier income 2x (and 1.3 test builds a running cost base of 0.5); both move unless changed
+    @Test void formatNineSavesGetTheNewTierIncome() throws Exception {
+        TestWorld w = new TestWorld();
+        JsonObject root = JsonParser.parseString(new Gson().toJson(w.world.toSave())).getAsJsonObject();
+        root.addProperty("format", 9);
+        JsonObject economy = root.getAsJsonObject("rules").getAsJsonObject("economy");
+        economy.addProperty("tierIncomeMultiplier", 2.0);
+        economy.addProperty("runningCostBase", 0.5);
+        World loaded = new JsonWorldStore().load(write(root.deepCopy(), "Nine"));
+        assertEquals(1.6, loaded.getRules().economy().tierIncomeMultiplier());
+        assertEquals(0.65, loaded.getRules().economy().runningCostBase());
+        economy.addProperty("tierIncomeMultiplier", 2.5);   // someone's own value stays
+        assertEquals(2.5, new JsonWorldStore().load(write(root, "Custom")).getRules().economy().tierIncomeMultiplier());
+    }
+
+    // Format 10 had no drop reference season; it comes from the defaults
+    @Test void formatTenSavesGetTheDropReference() throws Exception {
+        TestWorld w = new TestWorld();
+        JsonObject root = JsonParser.parseString(new Gson().toJson(w.world.toSave())).getAsJsonObject();
+        root.addProperty("format", 10);
+        root.getAsJsonObject("rules").getAsJsonObject("midSeason").remove("dropReferenceRaces");
+        assertEquals(20, new JsonWorldStore().load(write(root, "Ten")).getRules().midSeason().dropReferenceRaces());
+    }
+
+    // 1.3: pathways and youth weights from the defaults; re-signing and rookie ages move only where
+    // the save still had the old defaults; rookie ratings keep their old center (17)
+    @Test void formatElevenSavesGetPathways() throws Exception {
+        TestWorld w = new TestWorld();
+        JsonObject root = JsonParser.parseString(new Gson().toJson(w.world.toSave())).getAsJsonObject();
+        root.addProperty("format", 11);
+        JsonObject rules = root.getAsJsonObject("rules");
+        for(String key : new String[]{"pathwayBonus", "pyramidScoutBonus", "reservePyramidBonus", "youthTierFrom", "youthAgeLimit", "youthBonus"})
+            rules.getAsJsonObject("market").remove(key);
+        rules.getAsJsonObject("contracts").addProperty("reSignBase", 0.60);
+        JsonObject generation = rules.getAsJsonObject("generation");
+        generation.remove("rookieRatingAge");
+        generation.addProperty("rookieMinAge", 17);
+        generation.add("rookieAgeWeights", new Gson().toJsonTree(java.util.List.of(1, 3, 3, 3, 1)));
+        Rules loaded = new JsonWorldStore().load(write(root, "Eleven")).getRules();
+        assertEquals(0.5, loaded.market().pyramidScoutBonus());
+        assertEquals(1.0, loaded.market().reservePyramidBonus());
+        assertEquals(0.5, loaded.market().youthBonus());
+        assertEquals(0.78, loaded.contracts().reSignBase());
+        assertEquals(14, loaded.generation().rookieMinAge());
+        assertEquals(java.util.List.of(1, 1, 1), loaded.generation().rookieAgeWeights());
+        assertEquals(17, loaded.generation().rookieRatingAge());
+
+        rules.getAsJsonObject("contracts").addProperty("reSignBase", 0.65);   // the commissioner's own values stay
+        generation.addProperty("rookieMinAge", 18);
+        Rules custom = new JsonWorldStore().load(write(root, "Eleven custom")).getRules();
+        assertEquals(0.65, custom.contracts().reSignBase());
+        assertEquals(18, custom.generation().rookieMinAge());
+        assertEquals(18, custom.generation().rookieRatingAge());
+    }
+
     @Test void formatOneSavesLoad() throws Exception {
         World world = new JsonWorldStore().load(oldSave("Old"));
         assertEquals(Rules.defaults().hallOfFame(), world.getRules().hallOfFame());

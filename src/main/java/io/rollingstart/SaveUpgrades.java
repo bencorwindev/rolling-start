@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 // Brings older saves up to the current format before they're restored.
@@ -19,6 +20,9 @@ import java.util.Set;
 // renamed, so there are no earlier names.
 // Format 4 saves had no per-race lengths, and their race rules no DNF distance
 // scaling values (filled in from the defaults, so every save gets the scaling).
+// Format 8 saves had no running costs, and their organizations' balances are capped
+// (see fromEight). Format 9 saves on the old tier income move to the new one (fromNine).
+// Format 10 saves get the drop reference season (fromTen).
 final class SaveUpgrades {
     private SaveUpgrades(){}
 
@@ -38,6 +42,16 @@ final class SaveUpgrades {
             fromSix(root, gson);
         if(version < 8)
             fromSeven(root);
+        if(version < 9)
+            fromEight(root, gson);
+        if(version < 10)
+            fromNine(root);
+        if(version < 11)
+            fromTen(root, gson);
+        if(version < 12)
+            fromEleven(root, gson);
+        if(version < 13)
+            fromTwelve(root, gson);
         root.addProperty("format", WorldSave.FORMAT);
     }
 
@@ -162,6 +176,96 @@ final class SaveUpgrades {
             universe.addProperty("expansionChance", 0.1);
             universe.addProperty("maxExpansionsPerSeries", 2);
         }
+    }
+
+    // 1.3: running costs (rule values from the defaults; seasons settled before cost
+    // nothing) and, because balances had piled up without them, every active
+    // organization's balance is capped at BALANCE_CAP_THRESHOLDS x its debt threshold
+    static final double BALANCE_CAP_THRESHOLDS = 3.0;
+
+    private static void fromEight(JsonObject root, Gson gson){
+        JsonObject rules = root.getAsJsonObject("rules");
+        if(rules == null)
+            return;
+        fillMissing(rules, gson.toJsonTree(Rules.defaults()).getAsJsonObject());
+        for(JsonElement f : array(root, "finances"))
+            for(JsonElement t : array(f.getAsJsonObject(), "teams"))
+                if(!t.getAsJsonObject().has("runningCosts"))
+                    t.getAsJsonObject().addProperty("runningCosts", 0);
+
+        long lowestTierThreshold = rules.getAsJsonObject("economy").get("lowestTierDebtThreshold").getAsLong();
+        java.util.Map<Long, JsonObject> series = new java.util.HashMap<>();
+        java.util.Map<Long, Integer> lowestTier = new java.util.HashMap<>();
+        for(JsonElement s : array(root, "series")){
+            JsonObject one = s.getAsJsonObject();
+            series.put(one.get("id").getAsLong(), one);
+            lowestTier.merge(one.get("pyramidId").getAsLong(), one.get("tier").getAsInt(), Math::max);
+        }
+        java.util.Map<Long, Long> thresholds = new java.util.HashMap<>();
+        for(JsonElement t : array(root, "teams")){
+            JsonObject team = t.getAsJsonObject();
+            if(!"ACTIVE".equals(team.get("status").getAsString()))
+                continue;
+            JsonObject one = series.get(team.get("seriesId").getAsLong());
+            long threshold = lowestTierThreshold;
+            for(int step = one.get("tier").getAsInt(); step < lowestTier.get(one.get("pyramidId").getAsLong()); step++)
+                threshold = Math.multiplyExact(threshold, 2L);
+            thresholds.merge(team.get("organizationId").getAsLong(), threshold, Math::addExact);
+        }
+        for(JsonElement o : array(root, "organizations")){
+            JsonObject organization = o.getAsJsonObject();
+            Long threshold = thresholds.get(organization.get("id").getAsLong());
+            if(threshold == null || !"ACTIVE".equals(organization.get("status").getAsString()))
+                continue;
+            long cap = Math.round(threshold * BALANCE_CAP_THRESHOLDS);
+            if(organization.get("balance").getAsLong() > cap)
+                organization.addProperty("balance", cap);
+        }
+    }
+
+    // 1.3: tier income 1.6x the threshold (was 2x), so teams stuck at the back can fall into
+    // debt; every save still on the old value moves (Ben). Saves made with a 1.3 test
+    // build also move from the test running cost base of 0.5 to 0.65.
+    private static void fromNine(JsonObject root){
+        JsonObject rules = root.getAsJsonObject("rules");
+        JsonObject economy = rules == null ? null : rules.getAsJsonObject("economy");
+        replaceIf(economy, "tierIncomeMultiplier", 2.0, 1.6);
+        replaceIf(economy, "runningCostBase", 0.5, 0.65);
+    }
+
+    // 1.3: the mid-season drop chance is scaled to the calendar's length; the new rule value
+    // (the reference season of 20 races) comes from the defaults
+    private static void fromTen(JsonObject root, Gson gson){
+        JsonObject rules = root.getAsJsonObject("rules");
+        if(rules != null)
+            fillMissing(rules, gson.toJsonTree(Rules.defaults()).getAsJsonObject());
+    }
+
+    // 1.3: career pathways (the new market weights and the youth bonus, from the defaults),
+    // more re-signing, and rookies at 14-16 (each where the save still has the old default);
+    // rookie ratings stay centered at 17
+    private static void fromEleven(JsonObject root, Gson gson){
+        JsonObject rules = root.getAsJsonObject("rules");
+        if(rules == null)
+            return;
+        JsonObject generation = rules.getAsJsonObject("generation");
+        if(generation != null && !generation.has("rookieRatingAge") && generation.has("rookieMinAge"))
+            generation.add("rookieRatingAge", generation.get("rookieMinAge").deepCopy());   // ratings keep their old center
+        fillMissing(rules, gson.toJsonTree(Rules.defaults()).getAsJsonObject());
+        replaceIf(rules.getAsJsonObject("contracts"), "reSignBase", 0.60, Rules.defaults().contracts().reSignBase());
+        if(generation != null && generation.has("rookieMinAge") && generation.get("rookieMinAge").getAsInt() == 17
+                && gson.toJsonTree(List.of(1, 3, 3, 3, 1)).equals(generation.get("rookieAgeWeights"))){
+            GenerationRules now = Rules.defaults().generation();
+            generation.addProperty("rookieMinAge", now.rookieMinAge());
+            generation.add("rookieAgeWeights", gson.toJsonTree(now.rookieAgeWeights()));
+        }
+    }
+
+    // 1.3: kart and motorbike speeds (series and tracks without a discipline are cars and circuits)
+    private static void fromTwelve(JsonObject root, Gson gson){
+        JsonObject rules = root.getAsJsonObject("rules");
+        if(rules != null)
+            fillMissing(rules, gson.toJsonTree(Rules.defaults()).getAsJsonObject());
     }
 
     private static void replaceIf(JsonObject group, String key, double old, double now){

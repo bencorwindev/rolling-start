@@ -30,11 +30,14 @@ record WorldSave(
         List<RaceResultSave> raceResults,
         List<SeasonSave> seasons,
         List<CarNumberSave> carNumbers,
-        List<GuestEntrySave> guestEntries) {   // null before 1.2
+        List<GuestEntrySave> guestEntries,     // null before 1.2
+        List<RaceNameSave> raceNames) {        // null before 1.3
 
-    static final int FORMAT = 8;   // 2: car numbers, driver codes, abbreviations, new rule groups; 3: subsidized salaries are full pay;
+    static final int FORMAT = 13;   // 2: car numbers, driver codes, abbreviations, new rule groups; 3: subsidized salaries are full pay;
                                    // 4: race lengths per series, earlier names; 5: per-race lengths, new rule values;
-                                   // 6: 1.1 market and academy values; 7: 1.2 weekends, guests; 8: expansion per open place (see SaveUpgrades)
+                                   // 6: 1.1 market and academy values; 7: 1.2 weekends, guests; 8: expansion per open place;
+                                   // 9: running costs, balances capped; 10: tier income 1.6; 11: drops scaled to calendar length;
+                                   // 12: career pathways, more re-signing (see SaveUpgrades)
 
     // earlierNames: oldest first, each with the last season it was used (never null after loading)
     record PyramidSave(long id, String name, double prestige, String abbreviation, List<EarlierName> earlierNames){}
@@ -44,16 +47,30 @@ record WorldSave(
 
     record SeriesSave(long id, String name, long pyramidId, int tier, int carsPerTeam, int minTeams, int maxTeams, long scoringSystemId, String abbreviation,
                       RaceLength.Kind raceLengthKind, int raceLengthValue, List<EarlierName> earlierNames, int stages,
-                      PlayoffFormat playoffs, Long hostSeriesId, String className, double paceOffset, int driversPerCar){}   // driversPerCar 0 (missing) reads as 1
+                      PlayoffFormat playoffs, Long hostSeriesId, String className, double paceOffset, int driversPerCar,
+                      Double specShare, Discipline discipline){   // driversPerCar 0 (missing) reads as 1; specShare null unless a spec series (1.3); discipline null for cars (1.3)
+        SeriesSave(long id, String name, long pyramidId, int tier, int carsPerTeam, int minTeams, int maxTeams, long scoringSystemId, String abbreviation,
+                   RaceLength.Kind raceLengthKind, int raceLengthValue, List<EarlierName> earlierNames, int stages,
+                   PlayoffFormat playoffs, Long hostSeriesId, String className, double paceOffset, int driversPerCar, Double specShare){
+            this(id, name, pyramidId, tier, carsPerTeam, minTeams, maxTeams, scoringSystemId, abbreviation, raceLengthKind, raceLengthValue, earlierNames, stages,
+                playoffs, hostSeriesId, className, paceOffset, driversPerCar, specShare, null);
+        }
+    }
                       // stages 0 (missing) reads as 1; playoffs null for none; hostSeriesId null unless a class; className null without classes
 
-    record TrackSave(long id, String name, Nationality country, TrackType trackType, int lengthMetres){}
+    record TrackSave(long id, String name, Nationality country, TrackType trackType, int lengthMetres,
+                     List<EarlierName> earlierNames, List<Track.EarlierLayout> earlierLayouts, Discipline discipline){   // both lists null when unchanged (and before 1.3); discipline null for circuits (1.3)
+        TrackSave(long id, String name, Nationality country, TrackType trackType, int lengthMetres){
+            this(id, name, country, trackType, lengthMetres, null, null, null);
+        }
+    }
 
     record OrganizationSave(long id, String name, OrganizationStatus status, int foundedSeason, int inactiveSeason,
                             ManagementStyle managementStyle, long balance, int lastStyleChangeSeason, List<EarlierName> earlierNames){}
 
     record TeamSave(long id, String name, long seriesId, long organizationId, TeamStatus status, Nationality nationality,
-                    int firstSeason, int foldedSeason, double rating, double ovalAdjustment, double streetAdjustment, List<EarlierName> earlierNames){}
+                    int firstSeason, int foldedSeason, double rating, double ovalAdjustment, double streetAdjustment, List<EarlierName> earlierNames,
+                    Boolean shutDown){}   // shutDown: null before 1.3 (every earlier fold was over money)
 
     record DriverSave(long id, String name, int yearOfBirth, Nationality nationality, Gender gender, double rating, int debutSeason,
                       Integer retiredSeason, double ovalAdjustment, double streetAdjustment, boolean prodigy, String code){}
@@ -77,13 +94,24 @@ record WorldSave(
     record RaceResultSave(long id, int season, int round, long seriesId, long trackId, long scoringSystemId, int totalLaps, List<RaceEntrySave> entries,
                           List<Integer> stageEndLaps){}   // null before stages
 
-    record CalendarSave(long seriesId, List<Long> trackIds, List<Integer> weekends, List<Integer> openToGuests){   // weekends null: 1, 2, 3...; openToGuests: weekends
+    // weekends: each race's round (null: 1, 2, 3...); openToGuests: rounds; weeks: each race's week
+    // (null before 1.3 and whenever they're the same as the rounds)
+    // specShare: a played season's spec series and its team share; null otherwise (and before 1.3)
+    record CalendarSave(long seriesId, List<Long> trackIds, List<Integer> weekends, List<Integer> openToGuests, List<Integer> weeks, Double specShare){
         CalendarSave(long seriesId, List<Long> trackIds){
-            this(seriesId, trackIds, null, null);
+            this(seriesId, trackIds, null, null, null, null);
+        }
+        CalendarSave(long seriesId, List<Long> trackIds, List<Integer> weekends, List<Integer> openToGuests){
+            this(seriesId, trackIds, weekends, openToGuests, null, null);
+        }
+        CalendarSave(long seriesId, List<Long> trackIds, List<Integer> weekends, List<Integer> openToGuests, List<Integer> weeks){
+            this(seriesId, trackIds, weekends, openToGuests, weeks, null);
         }
     }
 
     record GuestEntrySave(long id, int season, int round, long seriesId, long teamId, long driverId){}
+    // A race's own name (season, series and weekend); races without one are called after their track
+    record RaceNameSave(int season, long seriesId, int weekend, String name){}
 
     // A race with its own length: a series' round, in laps, metres or minutes
     record RaceLengthSave(long seriesId, int round, RaceLength.Kind kind, int value){}

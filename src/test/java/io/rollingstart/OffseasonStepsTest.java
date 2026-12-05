@@ -149,7 +149,9 @@ public class OffseasonStepsTest {
             w.toStep(11);
             assertThrows(IllegalStateException.class, () -> w.world.addSeatContract(w.d(1), w.t(1), ContractType.RACE, YEAR + 1,
                 TestWorld.salaries(1, TestWorld.MIN_SALARY), false, false, Optional.empty()));
-            assertDoesNotThrow(() -> w.signReserve(w.d(1), w.t(1)));
+            // Step 11 signs reserves, though not a driver who already races for the team
+            Exception own = assertThrows(IllegalArgumentException.class, () -> w.signReserve(w.d(1), w.t(1)));
+            assertEquals("Driver 1 races for Team 1, so can't also be its reserve", own.getMessage());
         }
         @Test void promotionsInTheMarket(){
             TestWorld w = new TestWorld();
@@ -163,7 +165,7 @@ public class OffseasonStepsTest {
             assertThrows(IllegalStateException.class, () -> w.world.terminateContract(two.getId(), ContractEndReason.PROMOTED));
             w.toStep(10);
             w.world.terminateContract(two.getId(), ContractEndReason.PROMOTED);
-            assertDoesNotThrow(() -> w.signRace(w.d(0), w.t(1), 1));
+            assertThrows(IllegalArgumentException.class, () -> w.signRace(w.d(0), w.t(1), 1));   // same tier: only a step up (1.3)
         }
     }
 

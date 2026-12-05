@@ -14,6 +14,7 @@ public class Team {
     private final Nationality nationality;
     private final int firstSeason;
     private int foldedSeason;
+    private boolean shutDown;   // folded by the commissioner rather than cut for money
     private double rating;
     private TrackAdjustments trackAdjustments;
     
@@ -50,6 +51,21 @@ public class Team {
     void foldTeam(int foldSeason){
         foldedSeason = foldSeason;
         status = TeamStatus.FOLDED;
+    }
+
+    // Folds the team by the commissioner's order
+    void shutDown(int foldSeason){
+        foldTeam(foldSeason);
+        shutDown = true;
+    }
+
+    void restoreShutDown(boolean shutDown){
+        this.shutDown = shutDown && status == TeamStatus.FOLDED;
+    }
+
+    // True if the commissioner shut the team down (false for a cut or fold over money)
+    public boolean isShutDown(){
+        return shutDown;
     }
 
     // Changes the rating if the new rating is valid

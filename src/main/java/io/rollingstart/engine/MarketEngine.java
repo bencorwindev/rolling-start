@@ -28,10 +28,10 @@ import java.util.Optional;
 // offer to the candidates they value most, each driver holds the best offer and
 // turns down the rest, and turned-down teams offer to their next choice.
 //
-// Race market pool: free agents and rookies; drivers in seats below tier 1 (moving
-// up a tier, by tier number across pyramids); drivers with a season at their team
-// and half or less of their contract left (moving sideways). A contracted driver
-// only takes a seat they value above their current one. A driver who moves opens
+// Race market pool: free agents and rookies, and contracted drivers, who may only move
+// a step up (World.isStepUp: a higher tier in their pyramid, or a seat of higher prestige
+// × tier score; 1.3) and only to a seat they value above their current one; same-tier
+// moves wait for the contract to end. A driver who moves opens
 // their old seat, so the market runs in passes until no seat is open. Teams never
 // stop offering and free agents always hold an offer; with rookies sized in step 8
 // to outnumber the open seats, every seat is filled.
@@ -80,13 +80,8 @@ public final class MarketEngine {
             if(driver.getStatus() == DriverStatus.RETIRED)
                 continue;
             Optional<SeatContract> current = world.raceContractOf(driver.getId(), year, 1);
-            if(current.isEmpty())
-                candidates.add(new Candidate(driver.getId(), Optional.empty()));
-            else{
-                Team team = world.team(current.get().getTeamId());
-                if(!world.series(team.getSeriesId()).isTopTier() || world.canMoveSideways(current.get()))
-                    candidates.add(new Candidate(driver.getId(), current));
-            }
+            if(current.isEmpty() || hasStepUp(world, current.get()))
+                candidates.add(new Candidate(driver.getId(), current));
         }
         return candidates;
     }
@@ -104,9 +99,49 @@ public final class MarketEngine {
         SeatContract current = candidate.current().get();
         if(current.getTeamId() == team.getId())
             return false;
-        int oldTier = world.series(world.team(current.getTeamId()).getSeriesId()).getTier();
-        int newTier = world.series(team.getSeriesId()).getTier();
-        return newTier < oldTier || (newTier == oldTier && world.canMoveSideways(current));
+        return world.isStepUp(world.team(current.getTeamId()).getSeriesId(), team.getSeriesId());
+    }
+
+    // Whether any series is a step up from the driver's current seat (the top seat has none)
+    private static boolean hasStepUp(World world, SeatContract current){
+        long from = world.team(current.getTeamId()).getSeriesId();
+        return world.allSeries().stream().anyMatch(s -> world.isStepUp(from, s.getId()));
+    }
+
+    // 1.3: the next step on the driver's path: one tier up in the pyramid where their career
+    // stands, or, for an academy driver not yet racing in one of their organization's
+    // pyramids, that pyramid's entry tier (its lowest), unless it would be a step down
+    public static boolean isPathwaySeat(World world, long driverId, Team team){
+        Series target = world.series(team.getSeriesId());
+        Optional<Series> career = world.careerSeries(driverId);
+        if(career.isPresent() && career.get().getPyramidId() == target.getPyramidId())
+            return target.getTier() == career.get().getTier() - 1;
+        if(!academyPyramid(world, driverId, target) || !notAStepDown(world, career, target))
+            return false;
+        int lowest = world.allSeries().stream().filter(s -> s.getPyramidId() == target.getPyramidId()).mapToInt(Series::getTier).max().getAsInt();
+        return target.getTier() == lowest;
+    }
+
+    // Whether the driver is in the academy of an organization with a team in the series' pyramid
+    private static boolean academyPyramid(World world, long driverId, Series target){
+        return world.academyOf(driverId, world.signingYear()).filter(a -> world.activeTeamsOf(a.getOrganizationId()).stream()
+            .anyMatch(t -> world.series(t.getSeriesId()).getPyramidId() == target.getPyramidId())).isPresent();
+    }
+
+    // A rookie, or a seat worth at least as much as where the driver's career stands
+    private static boolean notAStepDown(World world, Optional<Series> career, Series target){
+        return career.isEmpty() || world.seatScore(target) >= world.seatScore(career.get()) - 1e-9;
+    }
+
+    // 1.3: a driver from the team's own pyramid: their career stands lower in it, or they're in
+    // the academy of an organization with a team in it and the seat isn't a step down for them
+    // (feeder teams take the academies' drivers)
+    public static boolean fromOwnLadder(World world, long driverId, Team team){
+        Series target = world.series(team.getSeriesId());
+        Optional<Series> career = world.careerSeries(driverId);
+        if(career.filter(s -> s.getPyramidId() == target.getPyramidId() && s.getTier() > target.getTier()).isPresent())
+            return true;
+        return academyPyramid(world, driverId, target) && notAStepDown(world, career, target);
     }
 
     private static boolean injuryAllows(World world, long driverId, Team team){
@@ -289,6 +324,7 @@ public final class MarketEngine {
             Optional<Long> pick = world.drivers().stream()
                 .filter(d -> d.getStatus() != DriverStatus.RETIRED)
                 .map(Driver::getId)
+                .filter(d -> world.otherDiscipline(d, team.getSeriesId()).isEmpty())   // 1.3
                 .filter(d -> world.contractsOfDriver(d).stream().noneMatch(c -> c.getType() == io.rollingstart.ContractType.ENDURANCE && c.isActiveIn(year, 1)))
                 .filter(d -> world.raceContractOf(d, year, 1).map(c -> {
                     Series main = world.series(world.team(c.getTeamId()).getSeriesId());
@@ -324,6 +360,7 @@ public final class MarketEngine {
             List<Long> ownDrivers = world.raceDriversOf(team.getId(), year, 1);
             preferences.put(team.getId(), world.drivers().stream()
                 .filter(d -> d.getStatus() != DriverStatus.RETIRED && !ownDrivers.contains(d.getId()) && world.reserveContractOf(d.getId(), year, 1).isEmpty()
+                    && world.otherDiscipline(d.getId(), team.getSeriesId()).isEmpty()   // 1.3
                     && world.raceContractOf(d.getId(), year, 1).map(c -> world.reserveAllowed(team.getId(), c.getTeamId())).orElse(true))
                 .sorted(Comparator.comparingDouble((Driver d) -> -reserveValue(world, team, d, rules)).thenComparingLong(Driver::getId))
                 .map(Driver::getId).toList());
@@ -366,7 +403,9 @@ public final class MarketEngine {
         double potential = world.getRules().progression().potential(driver.ageAtThisTime(world.upcomingYear()), driver.isProdigy());
         boolean academy = world.academyOf(driver.getId(), world.upcomingYear()).filter(a -> a.getOrganizationId() == team.getOrganizationId()).isPresent();
         double loyalty = academy ? rules.academyBonus() : inOrganization(world, driver.getId(), team) ? rules.organizationBonus() : 0;
-        return driver.getRating() + rules.reservePotentialWeight() * potential + loyalty;
+        boolean free = world.raceContractOf(driver.getId(), world.upcomingYear(), 1).isEmpty();
+        double pyramid = free || fromOwnLadder(world, driver.getId(), team) ? rules.reservePyramidBonus() : 0;   // 1.3: free agents and the pyramid's own drivers
+        return driver.getRating() + rules.reservePotentialWeight() * potential + loyalty + pyramid;
     }
 
     // Racing or in reserve at another of the team's organization's teams, this season or next
@@ -407,6 +446,10 @@ public final class MarketEngine {
             value += rules.organizationBonus();   // smaller than the academy bonus, and not on top of it
         if(world.allSeries().stream().anyMatch(s -> world.isBarred(driverId, s.getId())))
             value += rules.barredChampionBonus();
+        if(fromOwnLadder(world, driverId, team))
+            value += rules.pyramidScoutBonus();   // teams know their own pyramid's lower tiers
+        if(world.series(team.getSeriesId()).getTier() >= rules.youthTierFrom() && driver.ageAtThisTime(world.signingYear()) < rules.youthAgeLimit())
+            value += rules.youthBonus();   // the lowest tiers are development series
         String key = team.getId() + ":" + driverId;
         double noise = teamNoise.computeIfAbsent(key, k -> dice.between(rules.teamValuationMin(), rules.teamValuationMax()));
         return value * noise;
@@ -419,7 +462,9 @@ public final class MarketEngine {
         Series series = world.series(team.getSeriesId());
         double value = world.pyramid(series.getPyramidId()).getPrestige() * rules.tierScore(series.getTier());
         List<TrackType> calendar = calendarTypes(world, team.getSeriesId());
-        double strength = team.getRating() + (calendar.isEmpty() ? 0 : team.getTrackAdjustments().calendarWeightedAdjustment(calendar));
+        double strength = series.isSpec()   // a spec series' car: the common car plus the team's share
+            ? new io.rollingstart.TeamRatingSnapshot(team.getRating(), team.getTrackAdjustments()).inSpecSeries(series.getSpecShare().get(), world.getRules().progression().teamCenter()).rating()
+            : team.getRating() + (calendar.isEmpty() ? 0 : team.getTrackAdjustments().calendarWeightedAdjustment(calendar));
         value += rules.teamStrengthWeight() * Math.max(0, Math.min(1, (strength - 0.5) / 2.0));
         if(world.academyOf(driverId, world.upcomingYear()).filter(a -> a.getOrganizationId() == team.getOrganizationId()).isPresent())
             value += rules.academyLoyalty();
@@ -427,6 +472,8 @@ public final class MarketEngine {
             value += rules.organizationLoyalty();
         if(driver.getNationality() == team.getNationality())
             value += rules.homeBonus();
+        if(isPathwaySeat(world, driverId, team))
+            value += rules.pathwayBonus();   // the next step up their own ladder
         String key = team.getId() + ":" + driverId;
         value *= driverNoise.computeIfAbsent(key, k -> dice.between(rules.driverValuationMin(), rules.driverValuationMax()));
         long ask = FinanceEngine.salaryAsk(world, driverId, team.getId());

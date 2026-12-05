@@ -3,7 +3,8 @@ package io.rollingstart;
 // One team's money for one season, settled when the season closes. Sponsorship
 // is a share of tier income plus prize money. Salaries cover every contract for
 // the share of the team's races it covered; subsidies are what academy
-// organizations paid toward them.
+// organizations paid toward them. Running costs come from the series' cars per
+// team (none in seasons settled before 1.3).
 public record TeamFinances(
         long teamId,
         long tierIncome,
@@ -13,10 +14,11 @@ public record TeamFinances(
         long resultsSponsorship,
         long randomSponsorship,
         long salaries,
-        long subsidiesReceived) {
+        long subsidiesReceived,
+        long runningCosts) {
 
     public TeamFinances {
-        for(long amount : new long[]{tierIncome, prizeMoney, guaranteedSponsorship, payDriverSponsorship, resultsSponsorship, randomSponsorship, salaries, subsidiesReceived})
+        for(long amount : new long[]{tierIncome, prizeMoney, guaranteedSponsorship, payDriverSponsorship, resultsSponsorship, randomSponsorship, salaries, subsidiesReceived, runningCosts})
             if(amount < 0)
                 throw new IllegalArgumentException("Amounts must not be negative");
         if(subsidiesReceived > salaries)
@@ -29,6 +31,6 @@ public record TeamFinances(
     }
 
     public long net(){
-        return income() - (salaries - subsidiesReceived);
+        return income() - (salaries - subsidiesReceived) - runningCosts;
     }
 }

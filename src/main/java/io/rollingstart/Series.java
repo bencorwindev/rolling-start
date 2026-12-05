@@ -34,6 +34,34 @@ public class Series {
     private int stages = 1;
     private PlayoffFormat playoffs;   // null: no playoffs
     private int driversPerCar = 1;    // shared cars (1.1): each car's crew
+    private Double specShare;         // spec series (1.3): null for none; else how much of each team's own rating still counts (0 to 1)
+
+    // A spec series: every team races the same car, so only specShare of each team's distance
+    // from the common car counts (team operations), and no car has track specialties
+    void changeSpec(Double share){
+        if(share != null && !(share >= 0 && share <= 1))
+            throw new IllegalArgumentException("A spec series' team share must be from 0% to 100%");
+        specShare = share == null ? null : Math.round(share * 100.0) / 100.0;
+    }
+
+    public java.util.Optional<Double> getSpecShare(){
+        return java.util.Optional.ofNullable(specShare);
+    }
+
+    public boolean isSpec(){
+        return specShare != null;
+    }
+
+    // 1.3: cars, karts or motorbikes (null in older saves: cars). A class follows its series (World.discipline).
+    private Discipline discipline;
+
+    void changeDiscipline(Discipline discipline){
+        this.discipline = discipline == Discipline.CAR ? null : discipline;
+    }
+
+    public Discipline getDiscipline(){
+        return Discipline.orCar(discipline);
+    }
 
     public static final int MAX_DRIVERS_PER_CAR = 3;
 

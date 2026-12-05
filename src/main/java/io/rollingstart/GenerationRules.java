@@ -20,7 +20,10 @@ import java.util.List;
 //   them), the rest from any country.
 // Starting field (a new career's first drivers): ages from startingMinAge with
 //   startingAgeWeights; each starts as a rookie would and gains the progression
-//   bands' expected changes for the years since rookieMinAge.
+//   bands' expected changes for the years since rookieRatingAge.
+// Rookie ratings (1.3) are centered for a rookie of rookieRatingAge; a younger rookie
+//   starts lower by the progression bands' expected changes up to that age (a 14-year-old
+//   about 0.3 lower than a 17-year-old), so debuting younger doesn't inflate ratings.
 public record GenerationRules(
         double teamRatingCenter,
         double teamRatingSpread,
@@ -37,7 +40,16 @@ public record GenerationRules(
         double femaleShare,
         double localNationalityShare,
         int startingMinAge,
-        List<Integer> startingAgeWeights) {
+        List<Integer> startingAgeWeights,
+        int rookieRatingAge) {
+
+    // Before 1.3: ratings centered at the youngest rookie age
+    public GenerationRules(double teamRatingCenter, double teamRatingSpread, double expansionBelowAverage, List<Integer> styleWeights, double startingBalanceThresholds,
+                           int rookieBuffer, int rookieMinAge, List<Integer> rookieAgeWeights, double rookieRatingCenter, double rookieRatingSpread, double prodigyChance,
+                           double prodigyRatingBonus, double femaleShare, double localNationalityShare, int startingMinAge, List<Integer> startingAgeWeights){
+        this(teamRatingCenter, teamRatingSpread, expansionBelowAverage, styleWeights, startingBalanceThresholds, rookieBuffer, rookieMinAge, rookieAgeWeights,
+            rookieRatingCenter, rookieRatingSpread, prodigyChance, prodigyRatingBonus, femaleShare, localNationalityShare, startingMinAge, startingAgeWeights, rookieMinAge);
+    }
 
     public GenerationRules {
         if(!(teamRatingCenter >= 0.5 && teamRatingCenter <= 2.5) || !(rookieRatingCenter >= 0.5 && rookieRatingCenter <= 2.5))
@@ -45,7 +57,7 @@ public record GenerationRules(
         if(!(teamRatingSpread >= 0 && expansionBelowAverage >= 0 && rookieRatingSpread >= 0 && prodigyRatingBonus >= 0 && startingBalanceThresholds >= 0))
             throw new IllegalArgumentException("Spreads, offsets and multipliers must not be negative");
         styleWeights = weights(styleWeights, ManagementStyle.values().length, "Style weights");
-        if(rookieBuffer < 0 || rookieMinAge < 0)
+        if(rookieBuffer < 0 || rookieMinAge < 0 || rookieRatingAge < 0)
             throw new IllegalArgumentException("Rookie buffer and age must not be negative");
         rookieAgeWeights = weights(rookieAgeWeights, -1, "Rookie age weights");
         if(startingMinAge < 0)
@@ -67,8 +79,9 @@ public record GenerationRules(
         return new GenerationRules(
             1.5, 0.3, 0.2,
             List.of(1, 3, 8, 12, 8, 4, 2, 1), 2.0,
-            5, 17, List.of(1, 3, 3, 3, 1), 0.9, 0.15, 0.05, 0.2,
+            5, 14, List.of(1, 1, 1), 0.9, 0.15, 0.05, 0.2,   // 1.3: rookies 14-16 (were 17-21)
             0.15, 0.5,
-            17, List.of(2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1));   // ages 17-38
+            17, List.of(2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1),   // ages 17-38
+            17);
     }
 }

@@ -45,7 +45,20 @@ public class ViewsSmokeTest {
             stories += items.size();
         }
         assertTrue(stories > 20, "stories " + stories);
-        assertFalse(((List<?>) RecordViews.records(world, null).get("singles")).isEmpty());
+        Map<String, Object> records = RecordViews.records(world, null);
+        assertFalse(((List<?>) records.get("singles")).isEmpty());
+        @SuppressWarnings("unchecked")
+        List<String> boards = ((List<Map<String, Object>>) records.get("drivers")).stream().map(b -> (String) b.get("label")).toList();
+        assertTrue(boards.containsAll(List.of("Hat-tricks", "Seasons raced", "Teams driven for", "Wins without a title", "Starts without a win", "Win percentage", "Most wins at one track")), boards.toString());
+        @SuppressWarnings("unchecked")
+        List<String> teamBoards = ((List<Map<String, Object>>) records.get("teams")).stream().map(b -> (String) b.get("label")).toList();
+        assertTrue(teamBoards.containsAll(List.of("Podiums", "One-two finishes", "Drivers' titles")), teamBoards.toString());
+        @SuppressWarnings("unchecked")
+        List<String> singles = ((List<Map<String, Object>>) records.get("singles")).stream().map(r -> (String) r.get("label")).toList();
+        assertTrue(singles.containsAll(List.of("Youngest champion", "Oldest champion", "Biggest title margin", "Closest title", "Most podiums in a season",
+            "Most poles in a season", "Youngest pole sitter", "Closest finish", "Biggest winning margin")), singles.toString());
+        for(io.rollingstart.Series series : world.allSeries())
+            RecordViews.records(world, series.getId());
         BrowseViews.hallOfFame(world);
         BrowseViews.history(world);
         for(Driver d : world.drivers())

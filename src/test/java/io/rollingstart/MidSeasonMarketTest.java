@@ -41,6 +41,16 @@ public class MidSeasonMarketTest {
             public double fraction(){ return fraction; }
         };
     }
+    @Test void theDropChanceScalesToTheCalendar(){
+        MidSeasonRules rules = MidSeasonRules.defaults();
+        assertEquals(0.05, rules.dropChancePerRace(20), 1e-12);   // the reference season
+        assertEquals(1 - Math.pow(0.95, 20.0 / 41), rules.dropChancePerRace(41), 1e-12);   // about 2.5% in a 41-race season
+        assertEquals(1 - Math.pow(0.95, 2), rules.dropChancePerRace(10), 1e-12);   // about 9.75% in a 10-race season
+        double surviveLong = Math.pow(1 - rules.dropChancePerRace(41), 41), surviveRef = Math.pow(0.95, 20);
+        assertEquals(surviveRef, surviveLong, 1e-12);   // the same risk over a whole season
+        assertThrows(IllegalArgumentException.class, () -> rules.dropChancePerRace(0));
+    }
+
     private static Rules dropChance(double chance){
         Rules d = Rules.defaults();
         return new Rules(d.race(), d.timing(), d.injuries(), d.progression(), d.retirement(), d.generation(), d.contracts(), d.finance(), d.universe(), d.career(), d.market(), d.economy(), d.academy(),
@@ -94,8 +104,23 @@ public class MidSeasonMarketTest {
             assertEquals(Optional.of(new Replacements(Replacements.Source.RESERVE, List.of(w.d(7)))), w.world.replacementCandidates(w.t(0)));
             Exception e = assertThrows(IllegalArgumentException.class, () -> w.signRace(w.d(6), w.t(0), 1));
             assertEquals("Team 0 must sign from its reserve options first: driver(s) [7]", e.getMessage());
-            w.signRace(w.d(7), w.t(0), 1);
-            assertTrue(w.world.reserveContractOf(w.d(7), SEASON, 3).isPresent());   // still the reserve too
+            SeatContract race = w.signRace(w.d(7), w.t(0), 1);
+            assertTrue(w.world.reserveContractOf(w.d(7), SEASON, race.getStartRound()).isEmpty());   // promoted: no longer the team's reserve
+            assertTrue(w.world.contractsOfDriver(w.d(7)).stream().anyMatch(c -> c.getType() == ContractType.RESERVE
+                && c.getEndReason().filter(r -> r == ContractEndReason.PROMOTED).isPresent()));
+        }
+        @Test void oldSavesEndASameTeamReserveDeal(){   // before 1.3 a promoted reserve kept the deal
+            TestWorld w = TestWorld.secondSeason(x -> x.drivers.add(x.world.addDriver("Reserve", 2000, Nationality.GBR, Gender.MALE, 0.9, TestWorld.NEUTRAL, false)),
+                x -> x.signReserve(x.d(7), x.t(0)), 2, 0, 2, 3, 4, 5, 1);
+            drop(w, 1);
+            SeatContract race = w.signRace(w.d(7), w.t(0), 1);
+            com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(new com.google.gson.Gson().toJson(w.world.toSave())).getAsJsonObject();
+            for(com.google.gson.JsonElement c : root.getAsJsonArray("seatContracts"))
+                if(c.getAsJsonObject().get("driverId").getAsLong() == w.d(7) && c.getAsJsonObject().get("type").getAsString().equals("RESERVE"))
+                    c.getAsJsonObject().remove("endReason");   // the deal as an old save kept it
+            World loaded = World.restore(new com.google.gson.Gson().fromJson(root, WorldSave.class));
+            assertTrue(loaded.reserveContractOf(w.d(7), SEASON, race.getStartRound()).isEmpty());
+            assertTrue(loaded.reserveContractOf(w.d(7), SEASON, race.getStartRound() - 1).isPresent());   // a reserve until the promotion
         }
         @Test void bestAcademyDriverBeforeFreeAgents(){
             TestWorld w = TestWorld.secondSeason(x -> {
@@ -198,16 +223,17 @@ public class MidSeasonMarketTest {
         }
         @Test void aFailedRollKeepsTheDriver(){
             TestWorld w = TestWorld.strugglingDriverOne();
-            assertEquals(List.of(), new MidSeasonMarket(always(0.06)).dropsAndReplacements(w.world));
+            assertEquals(List.of(), new MidSeasonMarket(always(0.16)).dropsAndReplacements(w.world));   // over the chance (see below)
             assertFalse(contractOf(w, 1).isTerminated());
         }
-        // 5% with a reserve or academy driver ready, 2.5% without: a roll of 0.03 drops only with a pipeline
+        // A 6-race season: 1 - 0.95^(20/6), about 15.7%, with a reserve or academy driver ready, half
+        // that (7.9%) without: a roll of 0.10 drops only with a pipeline
         @Test void noPipelineHalvesTheChance(){
             TestWorld without = TestWorld.strugglingDriverOne();
-            assertEquals(List.of(), new MidSeasonMarket(always(0.03)).dropsAndReplacements(without.world));
+            assertEquals(List.of(), new MidSeasonMarket(always(0.10)).dropsAndReplacements(without.world));
             TestWorld with = TestWorld.secondSeason(x -> x.drivers.add(x.world.addDriver("Reserve", 2000, Nationality.GBR, Gender.MALE, 0.9, TestWorld.NEUTRAL, false)),
                 x -> x.signReserve(x.d(7), x.t(0)), 2, 0, 2, 3, 4, 5, 1);
-            List<SeatContract> signed = new MidSeasonMarket(always(0.03)).dropsAndReplacements(with.world);
+            List<SeatContract> signed = new MidSeasonMarket(always(0.10)).dropsAndReplacements(with.world);
             assertEquals(with.d(7), signed.get(0).getDriverId());
         }
         @Test void onlyDuringASeason(){
