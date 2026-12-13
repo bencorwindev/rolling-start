@@ -39,6 +39,10 @@ public final class ContractEngine {
     // Step 6: barred champions, academy exits (age, no seat, drops) and release clauses
     public void endContracts(World world){
         requireStep(world, 6);
+        world.withSteadyExpectations(() -> { endContractsNow(world); return null; });   // 1.3.1: expected positions worked out once
+    }
+
+    private void endContractsNow(World world){
         int closed = world.currentSeason().get().getYear();
         int upcoming = closed + 1;
         CareerRules career = world.getRules().career();
@@ -75,6 +79,10 @@ public final class ContractEngine {
     // Step 7: teams decide on drivers whose contracts expired with the season, and drivers may refuse
     public List<SeatContract> reSign(World world){
         requireStep(world, 7);
+        return world.withSteadyExpectations(() -> reSignNow(world));   // 1.3.1: expected positions worked out once
+    }
+
+    private List<SeatContract> reSignNow(World world){
         Season season = world.currentSeason().get();
         int closed = season.getYear();
         int upcoming = closed + 1;
@@ -141,7 +149,7 @@ public final class ContractEngine {
         return Math.max(rules.reSignMin(), Math.min(rules.reSignMax(), chance));
     }
 
-    // Base, plus outgrowing a lower-tier team, plus an academy place elsewhere
+    // Base, plus outgrowing a lower-tier team, plus an academy place elsewhere, plus a slow car for a good driver
     private double driverRefusal(World world, Season season, Driver driver, Team team, ContractRules rules){
         double chance = rules.refuseBase();
         if(outgrewLowerTier(world, season, driver.getId(), rules.outgrownTopPlaces()))
@@ -150,6 +158,14 @@ public final class ContractEngine {
         boolean otherAcademy = world.academyOf(driver.getId(), season.getYear() + 1).filter(a -> a.getOrganizationId() != team.getOrganizationId()).isPresent();
         if(otherAcademy && !series.isTopTier())
             chance += rules.refuseOtherAcademy();
+        if(rules.refuseWeakTeam() > 0){   // 1.3.1: a better-than-average driver leaves a slow car
+            OptionalDouble average = averageDriverRating(world, season, series.getId());
+            if(average.isPresent() && driver.getRating() > average.getAsDouble()){
+                double strength = MarketEngine.carStrength(world, team);
+                double best = world.activeTeamsIn(series.getId()).stream().mapToDouble(t -> MarketEngine.carStrength(world, t)).max().orElse(strength);
+                chance += rules.refuseWeakTeam() * Math.min(1.0, Math.max(0, best - strength) / rules.weakTeamGap());
+            }
+        }
         return Math.min(1.0, chance);
     }
 

@@ -389,7 +389,7 @@ async function renderAdditions() {
     latestPanel(),
     el("section", { class: "panel flag" },
       el("h2", {}, "Your additions"),
-      el("p", { class: "muted" }, "Add pyramids, series, scoring systems or tracks, or rename things and change series settings below, if you like. A new series, or a raised minimum, brings teams you'll name next; a new series also needs a calendar. When you're done, continue."),
+      el("p", { class: "muted" }, "Add pyramids, series or tracks, or rename things and change series settings below, if you like. A new series, or a raised minimum, brings teams you'll name next; a new series also needs a calendar. Scoring systems come after that, with the calendars, once the grids are known. When you're done, continue."),
       el("div", { class: "actions" }, go)),
     forms,
     addDriverPanel(await api("/universe"), await nationalities(), () => {}),
@@ -604,7 +604,7 @@ function trackEditor(tracks, nations, layouts, onSave) {
 }
 
 async function renderCalendars() {
-  offseasonHeader("Calendars", "set next season's races. Last season's are filled in; a new series needs its own.");
+  offseasonHeader("Calendars", "set next season's races and points. Last season's are filled in; a new series needs its own calendar.");
   let [suggested, universe] = await Promise.all([api("/offseason/suggested-calendars"), api("/universe")]);
   const hosts = new Set(universe.series.filter(s => s.hostSeriesId == null).map(s => s.id));   // classes race in their host's races
   const calendars = Object.fromEntries(suggested.series.filter(s => hosts.has(s.id)).map(s => [s.id, [...s.tracks]]));
@@ -626,6 +626,7 @@ async function renderCalendars() {
   show(box);
   const draw = () => fill(box, ...calendarEditor(orderedSeries(universe.pyramids, universe.series).filter(s => hosts.has(s.id)), universe.tracks, calendars, lengths, weekends, guests, names), el("div", { class: "actions" }, confirm),
     el("section", { class: "panel" }, trackEditor(universe.tracks, nations, false, next => { universe = next; draw(); })),   // renaming keeps the calendars as edited
+    scoringPanel(universe, next => { universe = next; draw(); }),   // 1.3.1: after the new teams, so points can fit the grids
     addDriverPanel(universe, nations, next => { universe = next; draw(); }));
   draw();
 }
@@ -674,14 +675,71 @@ function addDriverPanel(universe, nations, onAdded) {
     el("div", { class: "form" }, field("Name", name), field("Nationality", nation), field("Gender", gender), field("Age (" + minAge + "–" + maxAge + ")", age), add));
 }
 
-// Forms for pyramids, scoring systems, series and tracks: in setup and at the offseason's additions pause
+// A button that posts a form and redraws with the universe it returns
+const submitTo = onChange => (label, path, body) => {
+  const button = el("button", { type: "button" }, label);
+  button.addEventListener("click", () => act(button, async () => { onChange(await api(path, body())); toast(label.replace(/^Add /, "") + " added"); }));
+  return button;
+};
+
+// Scoring systems: in setup, and at the calendars pause once the new teams are in and the grids are known (1.3.1)
+function scoringPanel(universe, onChange) {
+  const submit = submitTo(onChange);
+  const sName = el("input", { maxlength: 60, placeholder: "Standard" });
+  const sPoints = el("input", { value: "20, 15, 12, 10, 8, 6, 4, 3, 2, 1" });
+  const sPole = numberInput(0, { min: 0 });
+  const sFast = numberInput(0, { min: 0 });
+  const sCut = numberInput(10, { min: 0 });
+  const sStage = el("input", { value: "", placeholder: "none, or e.g. 10, 9, 8, 7, 6, 5, 4, 3, 2, 1" });
+  // Start from an existing system's values, and optionally switch series to the new one
+  const sCopy = el("select", {}, el("option", { value: "" }, "Start blank"), options(universe.scoringSystems, s => s.id, s => "Copy " + s.name));
+  sCopy.addEventListener("change", () => {
+    const from = universe.scoringSystems.find(x => x.id === Number(sCopy.value));
+    if (!from) return;
+    sPoints.value = from.points.join(", "); sPole.value = from.pole; sFast.value = from.fastestLap; sCut.value = from.fastestLapCutoff;
+    sStage.value = from.stagePoints.join(", ");
+    switchBoxes.forEach(b => { b.box.checked = b.series.scoringSystemId === from.id; });
+  });
+  const switchBoxes = orderedSeries(universe.pyramids, universe.series).filter(x => x.hostSeriesId == null).map(   // classes follow their series
+    x => ({ series: x, box: el("input", { type: "checkbox" }) }));
+  const usedBy = id => universe.series.filter(x => x.scoringSystemId === id).map(x => x.name);
+  return el("section", { class: "panel" }, el("h2", {}, "Scoring systems"),
+    el("p", { class: "muted" }, "A scoring system never changes once made, so past races keep their points. To change a series' points, copy its system, edit the copy and tick the series that should switch to it from next season."),
+    universe.setup ? null : scoringChoices(universe, onChange),
+    el("ul", { class: "list" }, universe.scoringSystems.map(s => el("li", {}, el("span", {}, s.name, usedBy(s.id).length ? el("span", { class: "name" }, usedBy(s.id).join(", ")) : null),
+      el("span", { class: "muted" }, s.points.join("-") + (s.pole ? " · pole +" + s.pole : "") + (s.fastestLap ? " · fastest lap +" + s.fastestLap + " (top " + s.fastestLapCutoff + ")" : "")
+        + (s.stagePoints.length ? " · stages " + s.stagePoints.join("-") : ""))))),
+    el("div", { class: "form" }, universe.scoringSystems.length ? field("Start from", sCopy) : null, field("Name", sName), field("Points by position", sPoints), field("Pole bonus", sPole), field("Fastest lap bonus", sFast), field("Fastest lap: top", sCut), field("Stage points", sStage),
+      switchBoxes.length ? el("fieldset", { class: "checks" }, el("legend", {}, "Use it for"), switchBoxes.map(b => el("label", { class: "check" }, b.box, b.series.crumb))) : null,
+      submit("Add scoring system", "/universe/scoring", () => ({ name: sName.value.trim(), points: sPoints.value.split(/[,\s]+/).filter(Boolean).map(Number),
+        pole: Number(sPole.value), fastestLap: Number(sFast.value), fastestLapCutoff: Number(sCut.value),
+        stagePoints: sStage.value.split(/[,\s]+/).filter(Boolean).map(Number),
+        seriesIds: switchBoxes.filter(b => b.box.checked).map(b => b.series.id) }))));
+}
+
+// Each series' grid for the coming season and the scoring system it uses (classes follow their series)
+function scoringChoices(universe, onChange) {
+  const cars = s => s.teams * s.carsPerTeam;
+  const rows = orderedSeries(universe.pyramids, universe.series).filter(s => s.hostSeriesId == null).map(s => {
+    const classes = universe.series.filter(x => x.hostSeriesId === s.id);
+    const grid = classes.length ? [s, ...classes].map(x => x.className + " " + cars(x)).join(", ") + " cars" : cars(s) + " cars";
+    const system = el("select", { "aria-label": "Scoring for " + s.name }, options(universe.scoringSystems));
+    system.value = s.scoringSystemId;
+    system.addEventListener("change", () => act(system, async () => {
+      try {
+        onChange(await api("/universe/series-scoring", { seriesId: s.id, scoringSystemId: Number(system.value) }));
+        toast(s.name + " scoring changed");
+      } catch (e) { system.value = s.scoringSystemId; throw e; }
+    }));
+    return el("li", {}, el("span", {}, s.crumb, el("span", { class: "name" }, grid)), system);
+  });
+  return el("div", {}, el("h3", {}, "Next season's grids"), el("ul", { class: "list" }, rows), el("h3", {}, "Systems"));
+}
+
+// Forms for pyramids, series and tracks: in setup (with scoring systems) and at the offseason's additions pause
 async function structurePanels(universe, onChange) {
   const nations = await nationalities();
-  const submit = (label, path, body) => {
-    const button = el("button", { type: "button" }, label);
-    button.addEventListener("click", () => act(button, async () => { onChange(await api(path, body())); toast(label.replace(/^Add /, "") + " added"); }));
-    return button;
-  };
+  const submit = submitTo(onChange);
   const sortedPyramids = [...universe.pyramids].sort((a, b) => b.prestige - a.prestige);
 
   // Pyramids
@@ -703,36 +761,6 @@ async function structurePanels(universe, onChange) {
     el("div", { class: "form" }, field("Name", pName), field("Prestige", pPrestige),
       submit("Add pyramid", "/universe/pyramid", () => ({ name: pName.value.trim(), prestige: Number(pPrestige.value) }))));
 
-  // Scoring systems
-  const sName = el("input", { maxlength: 60, placeholder: "Standard" });
-  const sPoints = el("input", { value: "20, 15, 12, 10, 8, 6, 4, 3, 2, 1" });
-  const sPole = numberInput(0, { min: 0 });
-  const sFast = numberInput(0, { min: 0 });
-  const sCut = numberInput(10, { min: 0 });
-  const sStage = el("input", { value: "", placeholder: "none, or e.g. 10, 9, 8, 7, 6, 5, 4, 3, 2, 1" });
-  // Start from an existing system's values, and optionally switch series to the new one
-  const sCopy = el("select", {}, el("option", { value: "" }, "Start blank"), options(universe.scoringSystems, s => s.id, s => "Copy " + s.name));
-  sCopy.addEventListener("change", () => {
-    const from = universe.scoringSystems.find(x => x.id === Number(sCopy.value));
-    if (!from) return;
-    sPoints.value = from.points.join(", "); sPole.value = from.pole; sFast.value = from.fastestLap; sCut.value = from.fastestLapCutoff;
-    sStage.value = from.stagePoints.join(", ");
-    switchBoxes.forEach(b => { b.box.checked = b.series.scoringSystemId === from.id; });
-  });
-  const switchBoxes = orderedSeries(universe.pyramids, universe.series).map(x => ({ series: x, box: el("input", { type: "checkbox" }) }));
-  const usedBy = id => universe.series.filter(x => x.scoringSystemId === id).map(x => x.name);
-  const scoring = el("section", { class: "panel" }, el("h2", {}, "Scoring systems"),
-    el("p", { class: "muted" }, "A scoring system never changes once made, so past races keep their points. To change a series' points, copy its system, edit the copy and tick the series that should switch to it from next season."),
-    el("ul", { class: "list" }, universe.scoringSystems.map(s => el("li", {}, el("span", {}, s.name, usedBy(s.id).length ? el("span", { class: "name" }, usedBy(s.id).join(", ")) : null),
-      el("span", { class: "muted" }, s.points.join("-") + (s.pole ? " · pole +" + s.pole : "") + (s.fastestLap ? " · fastest lap +" + s.fastestLap + " (top " + s.fastestLapCutoff + ")" : "")
-        + (s.stagePoints.length ? " · stages " + s.stagePoints.join("-") : ""))))),
-    el("div", { class: "form" }, universe.scoringSystems.length ? field("Start from", sCopy) : null, field("Name", sName), field("Points by position", sPoints), field("Pole bonus", sPole), field("Fastest lap bonus", sFast), field("Fastest lap: top", sCut), field("Stage points", sStage),
-      switchBoxes.length ? el("fieldset", { class: "checks" }, el("legend", {}, "Use it for"), switchBoxes.map(b => el("label", { class: "check" }, b.box, b.series.crumb))) : null,
-      submit("Add scoring system", "/universe/scoring", () => ({ name: sName.value.trim(), points: sPoints.value.split(/[,\s]+/).filter(Boolean).map(Number),
-        pole: Number(sPole.value), fastestLap: Number(sFast.value), fastestLapCutoff: Number(sCut.value),
-        stagePoints: sStage.value.split(/[,\s]+/).filter(Boolean).map(Number),
-        seriesIds: switchBoxes.filter(b => b.box.checked).map(b => b.series.id) }))));
-
   // Series
   const rName = el("input", { maxlength: 60, placeholder: "Premier Series" });
   const rPyramid = el("select", {}, options(sortedPyramids));
@@ -742,7 +770,7 @@ async function structurePanels(universe, onChange) {
   const rMax = numberInput(12, { min: 1 });
   const rScoring = el("select", {}, options(universe.scoringSystems));
   const [rKind, rValue, rLength] = lengthInputs("DISTANCE", 300000);
-  const rStages = numberInput(1, { min: 1, max: 5 });
+  const rStages = numberInput(1, { min: 1, max: 25 });
   const [rSpecCars, rSpecShare, rSpec] = specInputs(null);
   const rDiscipline = disciplineSelect(SERIES_DISCIPLINES, "CAR");
   const seriesPanel = el("section", { class: "panel" }, el("h2", {}, "Series"),
@@ -760,7 +788,7 @@ async function structurePanels(universe, onChange) {
     })),
     universe.pyramids.length && universe.scoringSystems.length
       ? el("div", { class: "form" }, field("Name", rName), field("Pyramid", rPyramid), field("Tier", rTier), field("Cars per team", rCars),
-          field("Minimum teams", rMin), field("Maximum teams", rMax), field("Scoring", rScoring), field("Race length", rKind), field("Length", rValue), field("Stages (1 = none)", rStages), field("Races", rDiscipline), rSpecCars, rSpecShare,
+          field("Minimum teams", rMin), field("Maximum teams", rMax), field(universe.setup ? "Scoring" : "Scoring (can change with the calendars)", rScoring), field("Race length", rKind), field("Length", rValue), field("Stages (1 = none)", rStages), field("Races", rDiscipline), rSpecCars, rSpecShare,
           submit("Add series", "/universe/series", () => ({ discipline: rDiscipline.value, name: rName.value.trim(), pyramidId: Number(rPyramid.value), tier: Number(rTier.value), carsPerTeam: Number(rCars.value),
             minTeams: Number(rMin.value), maxTeams: Number(rMax.value), scoringSystemId: Number(rScoring.value), stages: Number(rStages.value), specPercent: rSpec(), ...rLength() })))
       : el("p", { class: "muted" }, "Add a pyramid and a scoring system first."),
@@ -786,7 +814,7 @@ async function structurePanels(universe, onChange) {
       onChange(next);
     }) : null);
 
-  return [editPanel(universe, onChange), pyramids, scoring, seriesPanel, tracksPanel];
+  return [editPanel(universe, onChange), pyramids, universe.setup ? scoringPanel(universe, onChange) : null, seriesPanel, tracksPanel];
 }
 
 // Playoff settings: [a fieldset, () => the format or null]. Rounds are written "races/through", e.g. "3/12, 3/8, 3/4".
@@ -928,7 +956,7 @@ function editPanel(universe, onChange) {
     const scoringSelect = el("select", {}, options(universe.scoringSystems));
     scoringSelect.value = s.scoringSystemId;
     const [kindSelect, value, length] = lengthInputs(s.lengthKind, s.lengthValue);
-    const stages = numberInput(s.stages, { min: 1, max: 5 });
+    const stages = numberInput(s.stages, { min: 1, max: 25 });
     const crew = numberInput(s.driversPerCar, { min: 1, max: 3 });
     const [playoffFields, playoffs] = playoffInputs(s.playoffs, universe.playoffPreset);
     const [specCars, specShare, spec] = specInputs(s.specPercent);
@@ -943,7 +971,8 @@ function editPanel(universe, onChange) {
         toast(s.name + " updated");
       });
     });
-    fill(settings, field("Cars per team", cars), field("Minimum teams", min), field("Maximum teams", max), field("Scoring", scoringSelect),
+    fill(settings, field("Cars per team", cars), field("Minimum teams", min), field("Maximum teams", max), universe.setup ? field("Scoring", scoringSelect) : null,   // 1.3.1: with the calendars in the offseason
+     
       field("Race length", kindSelect), field("Length", value), field("Stages (1 = none)", stages), field("Drivers per car", crew), field("Races", races), specCars, specShare, playoffFields, save);
   };
   which.addEventListener("change", drawSettings);

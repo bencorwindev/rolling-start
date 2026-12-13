@@ -66,7 +66,8 @@ public record TimingRules(
     }
 
     public static TimingRules defaults(){
-        return new TimingRules(280, 210, 160, 0.03, 4000, 0.45, 0.05, 0.20, 0.1, 0.5, 0.02, 0.75, DEFAULT_KART_SPEED, DEFAULT_MOTORBIKE_SPEED);
+        return new TimingRules(280, 210, 160, 0.03, 4000, 0.45, 0.11, 0.20,   // 1.3.1: gapFactor 0.11 (was 0.05), as scores now spread ~2.1x less
+             0.1, 0.5, 0.02, 0.75, DEFAULT_KART_SPEED, DEFAULT_MOTORBIKE_SPEED);
     }
 
     // Average race speed for a track of this type and length in a series of this tier

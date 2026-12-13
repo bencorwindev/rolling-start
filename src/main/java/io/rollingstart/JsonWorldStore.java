@@ -36,13 +36,29 @@ public final class JsonWorldStore implements WorldStore {
     static final String HASH_SUFFIX = ".sha256";
     static final String TEMP_SUFFIX = ".tmp";
 
-    private final Gson gson = new GsonBuilder().disableHtmlEscaping().create();
+    private final Gson gson = new GsonBuilder().disableHtmlEscaping().registerTypeAdapterFactory(new RaceEntryRows()).create();   // 1.3.1: entries as rows
 
     @Override
     public void save(World world, Path file) throws IOException {
-        if(world == null || file == null)
+        if(file == null)
             throw new IllegalArgumentException("World and file must not be null");
-        byte[] data = gzip(gson.toJson(world.toSave()).getBytes(StandardCharsets.UTF_8));
+        write(snapshot(world), file);
+    }
+
+    // 1.3.1: the world as it is now, as save data. Taken while nothing else changes the world;
+    // the result is independent of it, so write can run on another thread.
+    public byte[] snapshot(World world){
+        if(world == null)
+            throw new IllegalArgumentException("World and file must not be null");
+        return gson.toJson(world.toSave()).getBytes(StandardCharsets.UTF_8);
+    }
+
+    // Compresses a snapshot and writes it with its hash, each to a temporary file first and then
+    // moved into place, so an interrupted write leaves the previous save whole
+    public void write(byte[] snapshot, Path file) throws IOException {
+        if(snapshot == null || file == null)
+            throw new IllegalArgumentException("Snapshot and file must not be null");
+        byte[] data = gzip(snapshot);
         Path hashFile = hashFileFor(file);
         Path dataTemp = tempFor(file);
         Path hashTemp = tempFor(hashFile);

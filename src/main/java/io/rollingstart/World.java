@@ -323,7 +323,7 @@ public class World {
 
     // stagePoints: by position at the end of each stage before the finish (series with stages)
     public ScoringSystem addScoringSystem(String name, List<Integer> racePoints, int poleBonus, int fastestLapBonus, int fastestLapCutoff, List<Integer> stagePoints){
-        requireSetupOrStep(4, "Adding a scoring system");
+        requireSetupOrStep(5, "Adding a scoring system");   // 1.3.1: was step 4; the new teams, so the grids, are known by now
         ScoringSystem system = new ScoringSystem(scoringSystems.size(), name, racePoints, poleBonus, fastestLapBonus, fastestLapCutoff, stagePoints);
         scoringSystems.put(system.getId(), system);
         return system;
@@ -331,6 +331,13 @@ public class World {
 
     // One tier-1 series per pyramid; a tier-N series needs a tier N-1 series in the same pyramid
     public Series addSeries(String name, long pyramidId, int tier, int carsPerTeam, int minTeams, int maxTeams, long scoringSystemId, RaceLength raceLength){
+        return addSeries(name, pyramidId, tier, carsPerTeam, minTeams, maxTeams, scoringSystemId, raceLength, 1, null, null, Discipline.CAR);
+    }
+
+    // 1.3.1: with its other settings, all checked before the series is added, so a bad setting
+    // (e.g. too many stages) leaves no half-made series behind
+    public Series addSeries(String name, long pyramidId, int tier, int carsPerTeam, int minTeams, int maxTeams, long scoringSystemId, RaceLength raceLength,
+                            int stages, PlayoffFormat playoffs, Double specShare, Discipline discipline){
         requireSetupOrStep(4, "Adding a series");
         requireBeforePlan("Adding a series");
         Series newSeries = new Series(series.size(), name, pyramidId, tier, carsPerTeam, minTeams, maxTeams, scoringSystemId, raceLength);
@@ -343,6 +350,10 @@ public class World {
             throw new IllegalArgumentException("Pyramid " + pyramidId + " already has a tier-1 series");
         if(tier > 1 && !tierAboveExists)
             throw new IllegalArgumentException("A tier-" + tier + " series needs a tier-" + (tier - 1) + " series in the same pyramid");
+        newSeries.changeStages(stages);
+        newSeries.changePlayoffs(playoffs);
+        newSeries.changeSpec(specShare);
+        newSeries.changeDiscipline(Discipline.orCar(discipline));
         newSeries.changeAbbreviation(Labels.abbreviation(name, seriesAbbreviations(-1)));
         series.put(newSeries.getId(), newSeries);
         return newSeries;
@@ -352,7 +363,7 @@ public class World {
     // coming season, and past results keep the system that scored them. A series' classes
     // switch with it.
     public void changeScoringSystem(long seriesId, long scoringSystemId){
-        requireSetupOrStep(4, "Changing a scoring system");
+        requireSetupOrStep(5, "Changing a scoring system");
         Series target = requireNotClass(seriesId, "its scoring");
         scoringSystem(scoringSystemId);
         for(Series member : classGroup(target.getId()))
@@ -789,6 +800,8 @@ public class World {
         Driver driver = driver(driverId);
         if(driver.getStatus() == DriverStatus.RETIRED || isBarred(driverId, team.getSeriesId()))
             return false;
+        if(!mayRaceIn(driverId, team.getSeriesId()))
+            return false;   // 1.3.1: a stand-in must be someone who could race there (no going back to karts, no dropping down)
         if(raceDriversOf(teamId, season, round).contains(driverId))
             return false;
         if(absenceCovering(driverId, season, round).filter(a -> a.getReason().isMedical()).isPresent())
@@ -1058,7 +1071,8 @@ public class World {
 
     // Numbers a driver may take in their series: 1 for the series' defending champion (tier 1
     // only; a champion who moves to another series races under their own number); their
-    // own number if it's free there; otherwise any free number from 2 to 99. Numbers are
+    // own number if it's free there; otherwise any free number from 2 to 99 (to 999 when those
+    // aren't enough, see highestCarNumber). Numbers are
     // given before the season starts (during setup or in step 12), or with a mid-season signing.
     public List<Integer> allowedCarNumbers(long driverId){
         Driver driver = activeDriver(driverId);
@@ -1073,13 +1087,24 @@ public class World {
         if(isDefendingChampion(driver.getId(), seriesId) && !taken.contains(1))
             allowed.add(1);
         OptionalInt own = personalNumber(driverId);
-        if(own.isPresent() && !taken.contains(own.getAsInt()))
+        int highest = highestCarNumber(seriesId);
+        if(own.isPresent() && own.getAsInt() <= highest && !taken.contains(own.getAsInt()))   // 1.3.1: no #977 in a series that stops at 99
             allowed.add(own.getAsInt());
         else
-            for(int number = 2; number <= 99; number++)
+            for(int number = 2; number <= highest; number++)
                 if(!taken.contains(number))
                     allowed.add(number);
         return List.copyOf(allowed);
+    }
+
+    // 1.3.1: 99, or 999 when the series and its classes (which share their numbers) have more
+    // cars than 2-99 can number, or have used them all this season: a driver who leaves
+    // mid-season keeps theirs, so replacements can need more numbers than there are cars
+    public int highestCarNumber(long seriesId){
+        int cars = classGroup(seriesId).stream().mapToInt(s -> activeTeamsIn(s.getId()).size() * s.getCarsPerTeam()).sum();
+        int usual = CarNumber.USUAL_MAX - 1;
+        boolean usedUp = numbersTaken(seriesId, signingYear()).stream().filter(n -> n >= 2 && n <= CarNumber.USUAL_MAX).count() >= usual;
+        return cars > usual || usedUp ? CarNumber.MAX_NUMBER : CarNumber.USUAL_MAX;
     }
 
     public CarNumber assignCarNumber(long driverId, int number){
@@ -2188,6 +2213,8 @@ public class World {
                     throw new IllegalArgumentException("Driver " + driverId + " has no race contract with team " + teamId + ", is not its usable reserve and is not in its organization's academy");
                 if(isBarred(driverId, team.getSeriesId()))
                     throw new IllegalArgumentException("Driver " + driverId + " is a champion barred from " + series(team.getSeriesId()).getName());
+                if(!mayRaceIn(driverId, team.getSeriesId()))   // 1.3.1
+                    throw new IllegalArgumentException("Driver " + driverId + " isn't eligible to race in " + series(team.getSeriesId()).getName() + ", so can't stand in there");
                 Optional<SeatContract> raceSeat = raceContractOf(driverId, year, round);
                 if(raceSeat.isPresent()){
                     long ownTeamId = raceSeat.get().getTeamId();
@@ -2302,7 +2329,7 @@ public class World {
             if(dnq != (entry.status() == FinishStatus.DNQ))
                 throw new IllegalArgumentException("Driver " + driverId + (raceRules.isDnq(entry.qualifyingRoll()) ? "'s qualifying roll is a DNQ" : bumped.contains(driverId) ? " is too slow to make the grid" : "'s qualifying roll is not a DNQ"));
             double effective = carEffectiveRating(result, entry);
-            if(!scoreMatches(entry.qualifyingScore(), entry.qualifyingRoll() * effective))
+            if(!scoreMatches(entry.qualifyingScore(), raceRules.scoreRoll(entry.qualifyingRoll()) * effective))
                 throw new IllegalArgumentException("Driver " + driverId + "'s qualifying score must be roll × effective rating");
             if(!dnq){
                 int raceRoll = entry.raceRoll().getAsInt();
@@ -2310,7 +2337,7 @@ public class World {
                     throw new IllegalArgumentException("Race rolls must be between 1 and " + raceRules.dieSides());
                 if(raceRules.statusFor(raceRoll, distanceKm) != entry.status())
                     throw new IllegalArgumentException("Driver " + driverId + "'s race roll of " + raceRoll + " gives " + raceRules.statusFor(raceRoll, distanceKm).getDisplayName());
-                double expectedScore = raceRoll * effective * (1 + entry.gridBonusPercent().getAsDouble() / 100.0);
+                double expectedScore = raceRules.scoreRoll(raceRoll) * effective * (1 + entry.gridBonusPercent().getAsDouble() / 100.0);
                 if(!scoreMatches(entry.raceScore().getAsDouble(), expectedScore))
                     throw new IllegalArgumentException("Driver " + driverId + "'s race score must be roll × effective rating plus the grid bonus");
             }
@@ -2379,7 +2406,7 @@ public class World {
                 if(e.stagePositions().get(k) != i + 1)
                     throw new IllegalArgumentException("Stage " + (k + 1) + " positions must run from 1 without gaps");
                 double bonus = raceRules.stageBonusPercent(previous.get(e.driverId()), previousCount, total, lapsRemaining);
-                double score = Math.round(e.stageRolls().get(k) * carEffectiveRating(result, e) * (1 + bonus / 100.0) * 100.0) / 100.0;
+                double score = Math.round(rules.race().scoreRoll(e.stageRolls().get(k)) * carEffectiveRating(result, e) * (1 + bonus / 100.0) * 100.0) / 100.0;
                 if(score > lastScore + 1e-9)
                     throw new IllegalArgumentException("Stage " + (k + 1) + " must be ordered by stage score");
                 lastScore = score;
@@ -2659,6 +2686,36 @@ public class World {
     // track adjustments. Equal strength shares a position. Ordered best first.
     public Map<Long, Integer> expectedPositions(int year, long seriesId){
         Season season = season(year);
+        if(expectedMemo != null && season.isClosed()){
+            String key = year + ":" + seriesId;
+            Map<Long, Integer> kept = expectedMemo.get(key);
+            if(kept == null){
+                kept = computeExpectedPositions(season, year, seriesId);
+                expectedMemo.put(key, kept);
+            }
+            return kept;
+        }
+        return computeExpectedPositions(season, year, seriesId);
+    }
+
+    // 1.3.1: while work runs, closed seasons' expected positions are worked out once each. Only for
+    // work that changes nothing they depend on (race seats held at a closed season's first round,
+    // drivers' track adjustments), such as contract endings and re-signing.
+    private Map<String, Map<Long, Integer>> expectedMemo;
+
+    public <T> T withSteadyExpectations(java.util.function.Supplier<T> work){
+        if(expectedMemo != null)
+            return work.get();
+        expectedMemo = new HashMap<>();
+        try{
+            return work.get();
+        }
+        finally{
+            expectedMemo = null;
+        }
+    }
+
+    private Map<Long, Integer> computeExpectedPositions(Season season, int year, long seriesId){
         List<TrackType> calendar = season.calendarFor(seriesId).stream().map(id -> track(id).getTrackType(year)).toList();
         Map<Long, Long> strength = new HashMap<>();
         for(SeatContract contract : seatContracts.values()){

@@ -110,6 +110,41 @@ public class ReserveRulesTest {
             assertEquals(seats(null, w.d(1)), lineup(w.world, w.t(0), 1));   // runs one car rather than pull him from team 1
             assertEquals(seats(kid.getId(), w.d(3)), lineup(w.world, w.t(1), 1));
         }
+        // 1.3.1: an organization 0 academy driver racing for team 0 in Formula (tier 1) can't
+        // drop down to stand in at Junior 0 (tier 2, organization 0), though the call-up is in-house
+        @Test void onlyWhereTheyCouldRace(){
+            TestWorld w = new TestWorld(noInjuries());
+            w.addJunior();
+            Driver kid = add(w, "Kid", 2008);
+            w.world.addAcademyContract(kid.getId(), w.o(0));
+            w.signRace(kid.getId(), w.t(0), 1);
+            w.signRace(w.d(1), w.t(0), 1);
+            for(int i = 2; i < 6; i++)
+                w.signRace(w.d(i), w.t(i / 2), 1);
+            w.signJuniorGrid();
+            w.start(1);
+            w.world.addAbsence(w.d(6), OptionalLong.of(w.t(3)), YEAR, 1, AbsenceReason.INJURY);
+            assertFalse(w.world.canStandIn(kid.getId(), w.t(3), YEAR, 1, false));
+            new MidSeasonEngine(new RandomDiceRoller(new Random(1))).prepareRound(w.world);
+            assertEquals(seats(null, w.d(7)), lineup(w.world, w.t(3), 1));
+            assertEquals(seats(kid.getId(), w.d(1)), lineup(w.world, w.t(0), 1));
+        }
+        @Test void norByHand(){
+            TestWorld w = new TestWorld(noInjuries());
+            w.addJunior();
+            Driver kid = add(w, "Kid", 2008);
+            w.world.addAcademyContract(kid.getId(), w.o(0));
+            w.signRace(kid.getId(), w.t(0), 1);
+            w.signRace(w.d(1), w.t(0), 1);
+            for(int i = 2; i < 6; i++)
+                w.signRace(w.d(i), w.t(i / 2), 1);
+            w.signJuniorGrid();
+            w.start(1);
+            w.world.addAbsence(w.d(6), OptionalLong.of(w.t(3)), YEAR, 1, AbsenceReason.INJURY);
+            w.world.addAbsence(kid.getId(), OptionalLong.of(w.t(0)), YEAR, 1, AbsenceReason.CALL_UP);
+            Exception e = assertThrows(IllegalArgumentException.class, () -> w.setLineups(Map.of(w.t(3), seats(kid.getId(), w.d(7)), w.t(0), seats(null, w.d(1)))));
+            assertTrue(e.getMessage().contains("isn't eligible to race in Junior"), e.getMessage());
+        }
         @Test void withinOneOrganizationTheChainStillWorks(){
             TestWorld w = TestWorld.sharedOrganization(noInjuries());
             Driver kid = add(w, "Kid", 2008);

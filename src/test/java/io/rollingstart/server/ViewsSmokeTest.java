@@ -21,9 +21,22 @@ import org.junit.jupiter.api.io.TempDir;
 // Three seasons of a Quick Start career, then every read-only page for everything in it
 public class ViewsSmokeTest {
     @TempDir Path dir;
+    private final java.util.List<Game> games = new java.util.ArrayList<>();
+
+    // 1.3.1: autosaves are written in the background; each test's are finished before its folder goes
+    private Game game(){
+        Game game = new Game(new SaveManager(dir));
+        games.add(game);
+        return game;
+    }
+
+    @org.junit.jupiter.api.AfterEach void finishSaves() throws Exception {
+        for(Game game : games)
+            game.saves().flush();
+    }
 
     @Test void everyPageBuildsAfterSeveralSeasons() throws Exception {
-        Game game = new Game(new SaveManager(dir));
+        Game game = game();
         game.quickStart("Smoke");
         World world = game.requireWorld();
         for(int season = 0; season < 3; season++){
@@ -100,7 +113,7 @@ public class ViewsSmokeTest {
 
     // "Name (Country) retires after N wins and M podiums, last with Team in the Series"
     @Test void retirementHeadlinesTellTheCareer() throws Exception {
-        Game game = new Game(new SaveManager(dir));
+        Game game = game();
         game.quickStart("Retirements");
         World world = game.requireWorld();
         game.finishSeason();
@@ -120,14 +133,11 @@ public class ViewsSmokeTest {
     // A Quick Start career whose top series switches to stages and NASCAR-style playoffs:
     // two seasons play through, and the tables, marks and news follow the playoffs
     @Test void playoffsAndStagesThroughWholeSeasons() throws Exception {
-        Game game = new Game(new SaveManager(dir));
+        Game game = game();
         game.quickStart("Playoffs");
         World world = game.requireWorld();
         io.rollingstart.Series premier = world.allSeries().iterator().next();
         game.finishSeason();
-        var old = world.scoringSystem(premier.getScoringSystemId());
-        var stock = world.addScoringSystem("Stock", old.getRacePoints(), old.getPoleBonus(), old.getFastestLapBonus(), old.getFastestLapCutoff(), List.of(10, 9, 8, 7, 6, 5, 4, 3, 2, 1));
-        world.changeScoringSystem(premier.getId(), stock.getId());
         world.changeStages(premier.getId(), 3);
         world.changePlayoffs(premier.getId(), io.rollingstart.PlayoffFormat.preset());
         for(int season = 0; season < 2; season++){
@@ -139,6 +149,11 @@ public class ViewsSmokeTest {
                 runner.nameTeam(world, planned, TeamDetails.withNewOrganization("Newcomer " + world.teams().size(), Nationality.ITA, "Owner " + world.organizations().size()));
             if(world.newTeamsPlanned())
                 game.advance();
+            if(season == 0){   // scoring changes with the calendars, once the grids are known
+                var old = world.scoringSystem(premier.getScoringSystemId());
+                var stock = world.addScoringSystem("Stock", old.getRacePoints(), old.getPoleBonus(), old.getFastestLapBonus(), old.getFastestLapCutoff(), List.of(10, 9, 8, 7, 6, 5, 4, 3, 2, 1));
+                world.changeScoringSystem(premier.getId(), stock.getId());
+            }
             runner.confirmCalendars(world, OffseasonRunner.suggestedCalendars(world));
         }
         game.finishSeason();

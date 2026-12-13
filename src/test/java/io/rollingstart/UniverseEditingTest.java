@@ -97,6 +97,13 @@ public class UniverseEditingTest {
             w.toStep(4);
             Series junior = w.world.addSeries("Junior", w.pyramid.getID(), 2, 2, 3, 5, w.simple.getId(), RaceLength.laps(10));
             assertEquals(junior.getScoringSystemId(), w.formula.getScoringSystemId());
+            // 1.3.1: not until the new teams are in and the grids are known
+            Exception e = assertThrows(IllegalStateException.class, () -> w.world.changeScoringSystem(w.formula.getId(), w.bonus.getId()));
+            assertTrue(e.getMessage().startsWith("Changing a scoring system"), e.getMessage());
+            assertThrows(IllegalStateException.class, () -> w.world.addScoringSystem("Early", List.of(10), 0, 0, 0));
+            for(PlannedTeam p : w.plan())
+                w.world.addRequiredTeam("New " + w.world.teams().size(), p.seriesId(), w.o(0), Nationality.GBR, 1.5, TestWorld.NEUTRAL);
+            w.toStep(5);
             ScoringSystem copy = w.world.addScoringSystem("Simple without 6th", List.of(10, 6, 4, 3, 2), 0, 0, 0);
             w.world.changeScoringSystem(w.formula.getId(), copy.getId());
             assertEquals(copy.getId(), w.formula.getScoringSystemId());

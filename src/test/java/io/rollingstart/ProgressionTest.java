@@ -135,8 +135,8 @@ public class ProgressionTest {
             w.toStep(2);
             new ProgressionEngine(new FixedDiceRoller().fractions(halves(12))).progress(w.world);
             assertEquals(1.5, w.teams.get(0).getRating());
-            assertEquals(1.43, w.teams.get(1).getRating());     // 1.4 + 0.25 x 0.1 = 1.425, rounded half up
-            assertEquals(1.35, w.teams.get(2).getRating());
+            assertEquals(1.41, w.teams.get(1).getRating());     // 1.4 + 0.10 x 0.1 (1.3.1: 10% a season, was 25%)
+            assertEquals(1.32, w.teams.get(2).getRating());
         }
         @Test void resultsAgainstExpectations(){
             TestWorld w = new TestWorld();
@@ -235,7 +235,8 @@ public class ProgressionTest {
                         int open = w.formula.getCarsPerTeam() - w.world.raceDriversOf(team.getId(), next, 1).size();
                         for(int i = 0; i < open; i++){
                             Driver driver = w.world.drivers().stream()
-                                .filter(d -> d.getStatus() != DriverStatus.RETIRED && w.world.raceContractOf(d.getId(), next, 1).isEmpty()).findFirst().get();
+                                .filter(d -> d.getStatus() != DriverStatus.RETIRED && w.world.raceContractOf(d.getId(), next, 1).isEmpty())
+                                .filter(d -> w.world.absenceCovering(d.getId(), next, 1).isEmpty()).findFirst().get();   // not an injured free agent
                             int seasons = 1 + random.nextInt(2);
                             w.world.addSeatContract(driver.getId(), team.getId(), ContractType.RACE, next + seasons - 1, TestWorld.salaries(seasons, TestWorld.MIN_SALARY), false, false, Optional.empty());
                         }

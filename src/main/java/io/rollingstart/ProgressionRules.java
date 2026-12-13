@@ -51,7 +51,7 @@ public record ProgressionRules(
         return new ProgressionRules(
             List.of(new AgeBand(0, 0.10), new AgeBand(23, 0.06), new AgeBand(26, 0.02), new AgeBand(29, 0.0), new AgeBand(32, -0.04), new AgeBand(35, -0.08)),
             1.5, 2, 0.02, 0.01, 0.01, 0.05, 0.10,
-            1.5, 0.25, 0.15,
+            1.5, 0.10, 0.20,   // 1.3.1: teamReversionShare 0.10 (was 0.25) and teamRandomRange 0.20 (was 0.15): wider, longer-lasting gaps between teams
             0.25, List.of(4, 3, 2, 1));
     }
 

@@ -20,6 +20,16 @@ public final class Main {
         if(adopted > 0)
             System.out.println("Copied " + adopted + " save(s) from " + SaveManager.legacyFolder() + " (the originals are still there).");
         Game game = new Game(saves);
+        // 1.3.1: autosaves are written in the background, so closing (Quit, Ctrl+C, closing the
+        // terminal) first waits for the last one
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try{
+                saves.flush();
+            }
+            catch(IOException e){
+                System.out.println("Warning: " + e.getMessage());
+            }
+        }, "save-on-exit"));
         GameServer server = new GameServer(game, 0, () -> {
             System.out.println("Game closed. Goodbye!");
             System.exit(0);

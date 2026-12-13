@@ -14,12 +14,28 @@ import java.util.Set;
 // shorter ones narrow them, by the square root of distance ÷ dnfReferenceKm (twice
 // the distance, about 1.4 times the DNFs), never past maxDnfRolls in all; finishing
 // gives way. A reference of 0 turns the scaling off.
-public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent, List<RollRange> raceRolls, double dnfReferenceKm, int maxDnfRolls) {
+//
+// 1.3.1: scores are (rollBase + roll) × the car's rating, so luck counts for less
+// against pace (Ben: closer to reality, with room for upsets). At 300 a finishing roll
+// swings a score by about 1.3× (311 to 400) instead of 9× (11 to 100); the roll alone
+// still decides DNQs and the finishing status. 0 is the old formula.
+public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent, List<RollRange> raceRolls, double dnfReferenceKm, int maxDnfRolls, int rollBase) {
     public RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent, List<RollRange> raceRolls){
         this(dieSides, dnqMaxRoll, gridBonusMaxPercent, raceRolls, 300, 25);
     }
 
+    public RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent, List<RollRange> raceRolls, double dnfReferenceKm, int maxDnfRolls){
+        this(dieSides, dnqMaxRoll, gridBonusMaxPercent, raceRolls, dnfReferenceKm, maxDnfRolls, 0);
+    }
+
+    // What a roll counts for in a score
+    public int scoreRoll(int roll){
+        return rollBase + roll;
+    }
+
     public RaceRules {
+        if(rollBase < 0)
+            throw new IllegalArgumentException("Roll base must not be negative");
         if(dieSides < 2)
             throw new IllegalArgumentException("Die must have at least 2 sides");
         if(dnqMaxRoll < 0 || dnqMaxRoll >= dieSides)
@@ -60,7 +76,7 @@ public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent
             new RollRange(FinishStatus.DSQ, 2, 2),
             new RollRange(FinishStatus.DNF_NOT_CLASSIFIED, 3, 6),
             new RollRange(FinishStatus.DNF_CLASSIFIED, 7, 10),
-            new RollRange(FinishStatus.FINISHED, 11, 100)), 300, 25);
+            new RollRange(FinishStatus.FINISHED, 11, 100)), 300, 25, 300);
     }
 
     // Grid bonus for a grid position among `starters` qualifiers: the maximum on

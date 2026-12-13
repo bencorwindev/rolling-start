@@ -155,6 +155,24 @@ public class ContractEngineTest {
             TestWorld w = oneExpiring(1, 0, 1, 2, 3, 4, 5);
             assertEquals(List.of(), new ContractEngine(new FixedDiceRoller().fractions(0.65, 0.05)).reSign(w.world));
         }
+        // 1.3.1: driver 0 (1.5, above the 1.25 average) at team 2 (1.3, 0.2 behind team 0's 1.5):
+        // 0.10 base + 0.5 x 0.2/0.5 = 0.30 to refuse
+        private TestWorld starAtTheSlowestTeam(){
+            TestWorld w = new TestWorld();
+            sign(w, w.d(0), w.t(2), 1, false);
+            sign(w, w.d(1), w.t(0), 2, false);
+            sign(w, w.d(2), w.t(0), 2, false);
+            sign(w, w.d(3), w.t(1), 2, false);
+            sign(w, w.d(4), w.t(1), 2, false);
+            sign(w, w.d(5), w.t(2), 2, false);
+            season(w, 0, 1, 2, 3, 4, 5);
+            w.toStep(7);
+            return w;
+        }
+        @Test void aStarLeavesASlowCar(){
+            assertEquals(List.of(), new ContractEngine(new FixedDiceRoller().fractions(0.5, 0.25)).reSign(starAtTheSlowestTeam().world));
+            assertEquals(1, new ContractEngine(new FixedDiceRoller().fractions(0.5, 0.35, 0.9).rolls(1)).reSign(starAtTheSlowestTeam().world).size());
+        }
         @Test void poorResultsLowerTheChance(){
             // Driver 0: expected 1st, finished 6th: 0.78 - 0.30 (capped) + 0.10 = 0.58
             TestWorld kept = oneExpiring(0, 5, 4, 3, 2, 1, 0);

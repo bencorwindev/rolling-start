@@ -65,13 +65,42 @@ public class StagesTest {
     }
 
     @Nested class Settings {
-        @Test void stagesAreASeriesSettingFromOneToFive(){
+        // 1.3.1: up to 25, for Grand Tour-style races (21 stages and a prologue)
+        @Test void aTwentyOneStageRaceRuns(){
+            TestWorld w = new TestWorld();
+            ScoringSystem tour = w.world.addScoringSystem("Tour", List.of(40, 35, 34, 33, 32, 31), 0, 0, 0, STAGE_POINTS);
+            w.world.changeScoringSystem(w.formula.getId(), tour.getId());
+            w.world.changeStages(w.formula.getId(), 21);
+            w.signFullGrid();
+            w.start(1);
+            w.defaultLineups();
+            RaceResult result = new RaceSimulator(new RandomDiceRoller(new Random(2))).runRace(w.world, w.formula.getId());
+            assertEquals(20, result.getStageEndLaps().size());   // 60 laps: every stage at least two laps
+            assertEquals(Series.stageEndLaps(21, 60), result.getStageEndLaps());
+        }
+        // 1.3.1: a refused setting used to leave the series added, so trying again said the
+        // pyramid already had a tier-1 series
+        @Test void aRefusedSettingAddsNoSeries(){
+            TestWorld w = new TestWorld();
+            Pyramid tour = w.world.addPyramid("Tour", 0.65);
+            int before = w.world.allSeries().size();
+            assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Tour de France", tour.getID(), 1, 2, 3, 5, w.simple.getId(), RaceLength.laps(21),
+                26, null, null, Discipline.CAR));
+            assertThrows(IllegalArgumentException.class, () -> w.world.addSeries("Tour de France", tour.getID(), 1, 2, 3, 5, w.simple.getId(), RaceLength.laps(21),
+                21, null, 1.5, Discipline.CAR));
+            assertEquals(before, w.world.allSeries().size());
+            Series added = w.world.addSeries("Tour de France", tour.getID(), 1, 2, 3, 5, w.simple.getId(), RaceLength.laps(21), 21, null, 0.25, Discipline.MOTORBIKE);
+            assertEquals(21, added.getStages());
+            assertEquals(0.25, added.getSpecShare().get());
+            assertEquals(Discipline.MOTORBIKE, added.getDiscipline());
+        }
+        @Test void stagesAreASeriesSettingFromOneToTwentyFive(){
             TestWorld w = new TestWorld();
             assertEquals(1, w.formula.getStages());
             w.world.changeStages(w.formula.getId(), 3);
             assertEquals(3, w.formula.getStages());
             assertThrows(IllegalArgumentException.class, () -> w.world.changeStages(w.formula.getId(), 0));
-            assertThrows(IllegalArgumentException.class, () -> w.world.changeStages(w.formula.getId(), 6));
+            assertThrows(IllegalArgumentException.class, () -> w.world.changeStages(w.formula.getId(), 26));
         }
         @Test void notDuringASeason(){
             TestWorld w = staged();

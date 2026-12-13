@@ -100,6 +100,16 @@ public class DisciplineTest {
             assertFalse(x.w.world.mayRaceIn(bike, x.w.formula.getId()));
             assertTrue(x.w.world.mayRaceIn(x.w.d(2), x.bikes.getId()));   // never held a seat
         }
+        @Test void standInsFollowItToo(){   // 1.3.1: an academy driver who has raced cars doesn't fill in at a kart team
+            Worlds x = new Worlds();
+            long car = x.w.world.addDriver("Car kid", 2008, Nationality.GBR, Gender.MALE, 1.0, TestWorld.NEUTRAL, false).getId();
+            long newcomer = x.w.world.addDriver("New kid", 2009, Nationality.GBR, Gender.MALE, 1.0, TestWorld.NEUTRAL, false).getId();
+            x.w.world.addAcademyContract(car, x.w.o(0));
+            x.w.world.addAcademyContract(newcomer, x.w.o(0));
+            x.sign(car, x.w.t(0));
+            assertFalse(x.w.world.canStandIn(car, x.kartTeam.getId(), YEAR, 1, false));
+            assertTrue(x.w.world.canStandIn(newcomer, x.kartTeam.getId(), YEAR, 1, false));
+        }
         @Test void contractsCheckItToo(){
             Worlds x = new Worlds();
             x.sign(x.w.d(1), x.bikeTeam.getId());

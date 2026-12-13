@@ -111,7 +111,7 @@ public record MarketRules(
     }
 
     public static MarketRules defaults(){
-        return new MarketRules(0.85, 1.15, 0.92, 1.08, 0.1, 0.5, 0.25, 0.1, 0.6, 0.5, 0.4, 0.1, 0.2, 0.5, 0.5, 0.08, 0.15, 0.5, 0.3, 0.5, 1.0, 3, 19, 0.5);   // 1.1: academy 0.25/0.4 (was 0.15/0.3), organization 0.08/0.15; 1.3: pathways 0.3/0.5/1.0, youth
+        return new MarketRules(0.85, 1.15, 0.92, 1.08, 0.1, 0.5, 0.25, 0.1, 0.6, 2.0, 0.4, 0.1, 0.2, 0.5, 0.5, 0.08, 0.15, 0.5, 0.3, 0.5, 1.0, 3, 19, 0.5);   // 1.1: academy 0.25/0.4 (was 0.15/0.3), organization 0.08/0.15; 1.3: pathways 0.3/0.5/1.0, youth; 1.3.1: teamStrengthWeight 2.0 (was 0.5)
     }
 
     public double tierScore(int tier){

@@ -185,6 +185,40 @@ public class SaveUpgradeTest {
         assertEquals(2.5, new JsonWorldStore().load(write(root, "Custom")).getRules().economy().tierIncomeMultiplier());
     }
 
+    // Format 15: race pace over luck (1.3.1). New values from the defaults; old defaults move; changed values stay
+    @Test void formatFifteenSavesMoveToPaceOverLuck() throws Exception {
+        TestWorld w = new TestWorld();
+        JsonObject root = JsonParser.parseString(new Gson().toJson(w.world.toSave())).getAsJsonObject();
+        root.addProperty("format", 15);
+        JsonObject rules = root.getAsJsonObject("rules");
+        rules.getAsJsonObject("race").remove("rollBase");
+        rules.getAsJsonObject("contracts").remove("refuseWeakTeam");
+        rules.getAsJsonObject("contracts").remove("weakTeamGap");
+        rules.getAsJsonObject("progression").addProperty("teamReversionShare", 0.25);
+        rules.getAsJsonObject("progression").addProperty("teamRandomRange", 0.15);
+        rules.getAsJsonObject("market").addProperty("teamStrengthWeight", 0.5);
+        rules.getAsJsonObject("timing").addProperty("gapFactor", 0.05);
+        Rules loaded = new JsonWorldStore().load(write(root.deepCopy(), "Fifteen")).getRules();
+        assertEquals(300, loaded.race().rollBase());
+        assertEquals(0.5, loaded.contracts().refuseWeakTeam());
+        assertEquals(0.5, loaded.contracts().weakTeamGap());
+        assertEquals(0.10, loaded.progression().teamReversionShare());
+        assertEquals(0.20, loaded.progression().teamRandomRange());
+        assertEquals(2.0, loaded.market().teamStrengthWeight());
+        assertEquals(0.11, loaded.timing().gapFactor());
+        rules.getAsJsonObject("progression").addProperty("teamReversionShare", 0.3);   // someone's own value stays
+        assertEquals(0.3, new JsonWorldStore().load(write(root, "Custom")).getRules().progression().teamReversionShare());
+    }
+
+    // Format 14 had no running cost car limit; it comes from the defaults (1.3.1)
+    @Test void formatFourteenSavesGetTheRunningCostCarLimit() throws Exception {
+        TestWorld w = new TestWorld();
+        JsonObject root = JsonParser.parseString(new Gson().toJson(w.world.toSave())).getAsJsonObject();
+        root.addProperty("format", 14);
+        root.getAsJsonObject("rules").getAsJsonObject("economy").remove("runningCostMaxCars");
+        assertEquals(4, new JsonWorldStore().load(write(root, "Fourteen")).getRules().economy().runningCostMaxCars());
+    }
+
     // Format 10 had no drop reference season; it comes from the defaults
     @Test void formatTenSavesGetTheDropReference() throws Exception {
         TestWorld w = new TestWorld();
@@ -248,6 +282,7 @@ public class SaveUpgradeTest {
         game.runRound();
         assertEquals(3, game.requireWorld().completedRounds());
         assertEquals(YEAR, game.requireWorld().currentSeason().get().getYear());
+        game.saves().flush();   // 1.3.1: the autosave is written in the background
     }
 
     // Format 2 kept a subsidized salary without the subsidy; format 3 adds it in
@@ -283,6 +318,7 @@ public class SaveUpgradeTest {
         Game game = new Game(new SaveManager(dir));
         game.load("Old");
         game.autosave();
+        game.saves().flush();   // 1.3.1: the autosave is written in the background
         JsonObject root = JsonParser.parseString(new String(JsonWorldStore.gunzip(Files.readAllBytes(dir.resolve("Old.rollingstart"))), StandardCharsets.UTF_8)).getAsJsonObject();
         assertEquals(WorldSave.FORMAT, root.get("format").getAsInt());
     }

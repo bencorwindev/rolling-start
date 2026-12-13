@@ -18,6 +18,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -275,13 +277,6 @@ public class GameServerTest {
         post("/universe/rename", "{\"kind\":\"series\",\"id\":0,\"name\":\"Grand Prix Series\"}");
         assertEquals(400, call("/api/universe/rename", "{\"kind\":\"track\",\"id\":0,\"name\":\"Nope\"}", server.token()).statusCode());
 
-        universe = post("/universe/scoring", "{\"name\":\"Short\",\"points\":[10,8,6],\"pole\":0,\"fastestLap\":0,\"fastestLapCutoff\":0,\"stagePoints\":[3,2,1],\"seriesIds\":[1,2]}");
-        assertEquals(3, universe.getAsJsonArray("scoringSystems").get(1).getAsJsonObject().getAsJsonArray("stagePoints").size());
-        JsonArray series = universe.getAsJsonArray("series");
-        assertEquals(0, series.get(0).getAsJsonObject().get("scoringSystemId").getAsInt());
-        assertEquals(1, series.get(1).getAsJsonObject().get("scoringSystemId").getAsInt());
-        assertEquals(1, series.get(2).getAsJsonObject().get("scoringSystemId").getAsInt());
-
         universe = post("/universe/edit-series", "{\"seriesId\":2,\"carsPerTeam\":2,\"minTeams\":8,\"maxTeams\":14,\"scoringSystemId\":0,\"lengthKind\":\"LAPS\",\"lengthValue\":30,\"stages\":3}");
         assertFalse(universe.getAsJsonArray("series").get(2).getAsJsonObject().has("specPercent"));
         universe = post("/universe/edit-series", "{\"seriesId\":2,\"carsPerTeam\":2,\"minTeams\":8,\"maxTeams\":14,\"scoringSystemId\":0,\"lengthKind\":\"LAPS\",\"lengthValue\":30,\"stages\":3,\"specPercent\":10}");
@@ -314,6 +309,29 @@ public class GameServerTest {
         for(JsonElement item : get("/news?year=" + (year + 1)).getAsJsonObject().getAsJsonArray("items"))
             announced |= item.getAsJsonObject().get("headline").getAsString().equals("The Premier Series becomes the Grand Prix Series");
         assertTrue(announced);
+
+        // 1.3.1: scoring waits for the calendars pause, once the new teams are in
+        String shortSystem = "{\"name\":\"Short\",\"points\":[10,8,6],\"pole\":0,\"fastestLap\":0,\"fastestLapCutoff\":0,\"stagePoints\":[3,2,1],\"seriesIds\":[1,2]}";
+        assertEquals(400, call("/api/universe/scoring", shortSystem, server.token()).statusCode());
+        assertEquals(400, call("/api/universe/series-scoring", "{\"seriesId\":1,\"scoringSystemId\":0}", server.token()).statusCode());
+        state = post("/offseason/finish-additions", "{}");
+        while(state.get("pause").getAsString().equals("NEW_TEAMS")){
+            JsonObject planned = get("/offseason/pending-teams").getAsJsonArray().get(0).getAsJsonObject().getAsJsonArray("teams").get(0).getAsJsonObject();
+            state = post("/offseason/name-team", "{\"seriesId\":" + planned.get("seriesId") + ",\"kind\":\"" + planned.get("kind").getAsString()
+                + "\",\"name\":\"Points " + System.nanoTime() + "\",\"nationality\":\"FRA\",\"organizationName\":\"Points Org " + System.nanoTime() + "\"}");
+        }
+        assertEquals("CALENDARS", state.get("pause").getAsString());
+        universe = post("/universe/scoring", shortSystem);
+        assertEquals(3, universe.getAsJsonArray("scoringSystems").get(1).getAsJsonObject().getAsJsonArray("stagePoints").size());
+        assertEquals(List.of(0, 1, 1), scoringOf(universe));
+        assertEquals(List.of(0, 1, 0), scoringOf(post("/universe/series-scoring", "{\"seriesId\":2,\"scoringSystemId\":0}")));
+    }
+
+    private static List<Integer> scoringOf(JsonObject universe){
+        List<Integer> systems = new ArrayList<>();
+        for(int i = 0; i < 3; i++)
+            systems.add(universe.getAsJsonArray("series").get(i).getAsJsonObject().get("scoringSystemId").getAsInt());
+        return systems;
     }
 
     // In a shared-car series the summary's runner-up is the next car, not the winner's crewmate

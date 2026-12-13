@@ -51,10 +51,13 @@ public final class AcademyEngine {
 
         // Each organization's preference list, best first
         Map<Long, List<Long>> preferences = new LinkedHashMap<>();
+        java.util.Set<String> members = new java.util.HashSet<>();   // 1.3.1: driver:organization pairs that ever had a place, looked up once
+        for(AcademyContract a : world.academyContracts())
+            members.add(a.getDriverId() + ":" + a.getOrganizationId());
         for(Organization organization : recruiting){
             Map<Long, Double> values = new HashMap<>();
             for(Driver driver : eligible)
-                if(!wasMember(world, driver.getId(), organization.getId()) && inReach(world, organization, driver, upcoming))
+                if(!members.contains(driver.getId() + ":" + organization.getId()) && inReach(world, organization, driver, upcoming))
                     values.put(driver.getId(), value(world, organization, driver, upcoming));
             preferences.put(organization.getId(), values.keySet().stream()
                 .sorted(Comparator.comparingDouble((Long id) -> -values.get(id)).thenComparingLong(id -> id)).toList());
@@ -150,10 +153,6 @@ public final class AcademyEngine {
     private static int placesLeft(World world, Organization organization, int upcoming){
         long joined = world.academyContracts().stream().filter(a -> a.getOrganizationId() == organization.getId() && a.getJoinedSeason() == upcoming).count();
         return (int) Math.max(0, world.getRules().academy().offers(organization.getManagementStyle()) - joined);
-    }
-
-    private static boolean wasMember(World world, long driverId, long organizationId){
-        return world.academyContracts().stream().anyMatch(a -> a.getDriverId() == driverId && a.getOrganizationId() == organizationId);
     }
 
     private static boolean racesFor(World world, long driverId, long organizationId, int upcoming){

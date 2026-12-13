@@ -138,7 +138,7 @@ public final class RaceSimulator {
             }
             car.raceRoll = dice.roll(raceRules.dieSides());
             car.status = raceRules.statusFor(car.raceRoll, distanceKm);
-            car.raceScore = round2(car.raceRoll * car.effective * (1 + car.gridBonus / 100.0));
+            car.raceScore = round2(raceRules.scoreRoll(car.raceRoll) * car.effective * (1 + car.gridBonus / 100.0));
         }
         if(!stageEnds.isEmpty())
             runStages(cars, grid, stageEnds, totalLaps, raceRules, scoring, timing);
@@ -169,7 +169,7 @@ public final class RaceSimulator {
     private void qualify(List<Car> cars, RaceRules raceRules, int cap){
         for(Car car : cars){
             car.qualifyingRoll = dice.roll(raceRules.dieSides());
-            car.qualifyingScore = round2(car.qualifyingRoll * car.effective);
+            car.qualifyingScore = round2(raceRules.scoreRoll(car.qualifyingRoll) * car.effective);
         }
         List<Car> qualifiers = cars.stream().filter(c -> !raceRules.isDnq(c.qualifyingRoll)).toList();
         List<Car> grid = rank(qualifiers, Comparator.comparingDouble((Car c) -> c.qualifyingScore).reversed());
@@ -216,7 +216,7 @@ public final class RaceSimulator {
     // each starter's bonus and race score for the run to the finish
     private void runStages(List<Car> cars, List<Car> grid, List<Integer> ends, int totalLaps, RaceRules raceRules, ScoringSystem scoring, TimingRules timing){
         List<Car> byRaw = cars.stream().filter(c -> c.gridPosition > 0)
-            .sorted(Comparator.comparingDouble((Car c) -> -c.raceRoll * c.effective).thenComparingInt(c -> c.gridPosition)).toList();
+            .sorted(Comparator.comparingDouble((Car c) -> -raceRules.scoreRoll(c.raceRoll) * c.effective).thenComparingInt(c -> c.gridPosition)).toList();
         drawDnfLaps(byRaw, totalLaps, timing);
         java.util.Map<Car, Integer> previous = new java.util.HashMap<>();
         for(Car car : grid){
@@ -233,7 +233,7 @@ public final class RaceSimulator {
             for(Car car : running){
                 car.stageRolls[k] = dice.roll(raceRules.dieSides());
                 double bonus = raceRules.stageBonusPercent(previous.get(car), previousCount, totalLaps, remaining);
-                scores.put(car, round2(car.stageRolls[k] * car.effective * (1 + bonus / 100.0)));
+                scores.put(car, round2(raceRules.scoreRoll(car.stageRolls[k]) * car.effective * (1 + bonus / 100.0)));
             }
             List<Car> ranked = rank(running, Comparator.comparingDouble((Car c) -> scores.get(c)).reversed());
             java.util.Map<Car, Integer> positions = new java.util.HashMap<>();
@@ -251,7 +251,7 @@ public final class RaceSimulator {
         for(Car car : grid){
             Integer position = previous.get(car);
             car.gridBonus = position == null ? 0 : raceRules.stageBonusPercent(position, previousCount, totalLaps, totalLaps - lastEnd);
-            car.raceScore = round2(car.raceRoll * car.effective * (1 + car.gridBonus / 100.0));
+            car.raceScore = round2(raceRules.scoreRoll(car.raceRoll) * car.effective * (1 + car.gridBonus / 100.0));
         }
     }
 

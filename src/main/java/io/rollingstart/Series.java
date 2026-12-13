@@ -39,9 +39,13 @@ public class Series {
     // A spec series: every team races the same car, so only specShare of each team's distance
     // from the common car counts (team operations), and no car has track specialties
     void changeSpec(Double share){
+        requireSpecShare(share);
+        specShare = share == null ? null : Math.round(share * 100.0) / 100.0;
+    }
+
+    public static void requireSpecShare(Double share){
         if(share != null && !(share >= 0 && share <= 1))
             throw new IllegalArgumentException("A spec series' team share must be from 0% to 100%");
-        specShare = share == null ? null : Math.round(share * 100.0) / 100.0;
     }
 
     public java.util.Optional<Double> getSpecShare(){
@@ -166,7 +170,7 @@ public class Series {
         stages = newStages;
     }
 
-    public static final int MAX_STAGES = 5;
+    public static final int MAX_STAGES = 25;   // 1.3.1: 21-stage races like a Grand Tour (Ben)
 
     void changePlayoffs(PlayoffFormat newPlayoffs){
         playoffs = newPlayoffs;

@@ -24,7 +24,10 @@ public final class CarNumberEngine {
     public List<CarNumber> assign(World world){
         int year = world.signingYear();
         List<Long> needing = new ArrayList<>(world.driversNeedingCarNumbers());
-        needing.sort(Comparator.comparingInt((Long d) -> world.isDefendingChampion(d) ? 0 : incumbent(world, d, year) ? 1 : 2).thenComparingLong(d -> d));
+        java.util.Map<Long, Integer> order = new java.util.HashMap<>();   // 1.3.1: worked out once per driver, not per comparison
+        for(long d : needing)
+            order.put(d, world.isDefendingChampion(d) ? 0 : incumbent(world, d, year) ? 1 : 2);
+        needing.sort(Comparator.comparingInt((Long d) -> order.get(d)).thenComparingLong(d -> d));
         double numberOne = world.getRules().carNumbers().numberOneChance();
         List<CarNumber> assigned = new ArrayList<>();
         for(long driverId : needing){
@@ -37,10 +40,19 @@ public final class CarNumberEngine {
                 allowed.remove(Integer.valueOf(1));
             }
             OptionalInt own = world.personalNumber(driverId);
-            int number = own.isPresent() && allowed.contains(own.getAsInt()) ? own.getAsInt() : allowed.get(dice.draw(allowed.size()));
+            if(allowed.isEmpty())   // 1.3.1: say so rather than fail to draw
+                throw new IllegalStateException("Driver " + driverId + " has no free car number left in their series");
+            int number = own.isPresent() && allowed.contains(own.getAsInt()) ? own.getAsInt() : draw(allowed);
             assigned.add(world.assignCarNumber(driverId, number));
         }
         return List.copyOf(assigned);
+    }
+
+    // 1.3.1: a free number from the lowest hundred that has any, so 2-99 go before 100-199
+    private int draw(List<Integer> allowed){
+        int hundred = allowed.stream().mapToInt(n -> n / 100).min().getAsInt();
+        List<Integer> lowest = allowed.stream().filter(n -> n / 100 == hundred).toList();
+        return lowest.get(dice.draw(lowest.size()));
     }
 
     // Raced under their own number in this series last season

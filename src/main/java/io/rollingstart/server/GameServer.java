@@ -74,6 +74,12 @@ public final class GameServer {
     public void stop(){
         http.stop(0);
         executor.shutdownNow();
+        try{
+            game.saves().flush();   // 1.3.1: finish the last background autosave
+        }
+        catch(IOException e){
+            System.out.println("Warning: " + e.getMessage());
+        }
     }
 
     public int port(){
@@ -289,20 +295,22 @@ public final class GameServer {
                     scoringWorld.changeScoringSystem(id, added);
                 game.autosave();
                 return universe();
+            case "/universe/series-scoring": {   // 1.3.1: at the calendars pause, once the grids are known
+                requirePost(post);
+                requireStructureOpen();
+                game.requireWorld().changeScoringSystem((long) number(body, "seriesId"), (long) number(body, "scoringSystemId"));
+                game.autosave();
+                return universe();
+            }
             case "/universe/series": {
                 requirePost(post);
                 requireStructureOpen();
                 World seriesWorld = game.requireWorld();
-                Series addedSeries = seriesWorld.addSeries(string(body, "name"), (long) number(body, "pyramidId"), (int) number(body, "tier"), (int) number(body, "carsPerTeam"),
-                    (int) number(body, "minTeams"), (int) number(body, "maxTeams"), (long) number(body, "scoringSystemId"), raceLength(body));
-                if(body.has("stages") && (int) number(body, "stages") != 1)
-                    seriesWorld.changeStages(addedSeries.getId(), (int) number(body, "stages"));
-                if(body.has("playoffs") && !body.get("playoffs").isJsonNull())
-                    seriesWorld.changePlayoffs(addedSeries.getId(), playoffFormat(body));
-                if(specShare(body) != null)
-                    seriesWorld.changeSpec(addedSeries.getId(), specShare(body));
-                if(discipline(body) != io.rollingstart.Discipline.CAR)
-                    seriesWorld.changeDiscipline(addedSeries.getId(), discipline(body));
+                // 1.3.1: everything checked before the series is added (a refused setting left a half-made series)
+                seriesWorld.addSeries(string(body, "name"), (long) number(body, "pyramidId"), (int) number(body, "tier"), (int) number(body, "carsPerTeam"),
+                    (int) number(body, "minTeams"), (int) number(body, "maxTeams"), (long) number(body, "scoringSystemId"), raceLength(body),
+                    body.has("stages") ? (int) number(body, "stages") : 1, body.has("playoffs") && !body.get("playoffs").isJsonNull() ? playoffFormat(body) : null,
+                    specShare(body), discipline(body));
                 game.autosave();
                 return universe();
             }
@@ -310,6 +318,7 @@ public final class GameServer {
                 requirePost(post);
                 requireStructureOpen();
                 World classWorld = game.requireWorld();
+                Series.requireSpecShare(specShare(body));   // 1.3.1: checked before the class is added
                 Series addedClass = classWorld.addClass((long) number(body, "hostSeriesId"), body.has("hostClassName") && !body.get("hostClassName").isJsonNull() ? string(body, "hostClassName") : null,
                     string(body, "className"), (int) number(body, "carsPerTeam"), (int) number(body, "minTeams"), (int) number(body, "maxTeams"), number(body, "paceOffsetPercent") / 100.0);
                 if(specShare(body) != null)

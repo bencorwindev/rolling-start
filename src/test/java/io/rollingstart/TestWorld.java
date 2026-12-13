@@ -84,8 +84,34 @@ final class TestWorld {
     }
     private static java.util.function.Consumer<TestWorld> pendingChange;
 
+    // As the basic world, but scoring races with the rules as given (the default roll base of 100)
+    static TestWorld withRulesAsGiven(Rules rules, double... driverRatings){
+        keepRules = true;
+        try{
+            return new TestWorld(rules, false, false, driverRatings.length == 0 ? new double[]{1.5, 1.4, 1.3, 1.2, 1.1, 1.0} : driverRatings);
+        }
+        finally{
+            keepRules = false;
+        }
+    }
+    private static boolean keepRules;
+
+    // 1.3.1: test worlds score races the classic way (roll × rating, roll base 0, gap factor 0.05), so the
+    // hand-built finishing orders below can put any driver anywhere; the default roll base
+    // is tested on its own (RaceSimulatorTest, PaceOverLuckTest)
+    static Rules classicRolls(Rules rules){
+        RaceRules r = rules.race();
+        TimingRules t = rules.timing();   // and the classic gaps that go with it
+        TimingRules classicTiming = new TimingRules(t.ovalSpeedKmh(), t.roadSpeedKmh(), t.streetSpeedKmh(), t.tierSpeedStep(), t.ovalFullSpeedLengthMetres(), t.ovalShortTrackExponent(),
+            t.gapFactor() == 0.11 ? 0.05 : t.gapFactor(), t.gapVariation(), t.minIntervalSeconds(), t.maxIntervalSeconds(), t.leaderTimeVariation(), t.classifiedDnfFromShare(),
+            t.kartSpeedFactor(), t.motorbikeSpeedFactor());
+        return new Rules(new RaceRules(r.dieSides(), r.dnqMaxRoll(), r.gridBonusMaxPercent(), r.raceRolls(), r.dnfReferenceKm(), r.maxDnfRolls(), 0),
+            classicTiming, rules.injuries(), rules.progression(), rules.retirement(), rules.generation(), rules.contracts(), rules.finance(), rules.universe(),
+            rules.career(), rules.market(), rules.economy(), rules.academy(), rules.midSeason(), rules.carNumbers(), rules.hallOfFame());
+    }
+
     private TestWorld(Rules rules, boolean teamOneInOrganizationZero, boolean sharedCars, double... driverRatings){
-        world = new World(rules, YEAR);
+        world = new World(keepRules ? rules : classicRolls(rules), YEAR);
         pyramid = world.addPyramid("World", 1.0);
         simple = world.addScoringSystem("Simple", List.of(10, 6, 4, 3, 2, 1), 0, 0, 0);
         bonus = world.addScoringSystem("Bonus", List.of(10, 6, 4, 3, 2, 1), 1, 1, 3);
@@ -435,7 +461,7 @@ final class TestWorld {
         List<Car> cars = cars(seriesId, rolls);
 
         List<Car> grid = new ArrayList<>(cars.stream().filter(c -> !raceRules.isDnq(c.qualifyingRoll)).toList());
-        grid.sort(Comparator.comparingDouble((Car c) -> c.qualifyingRoll * c.effective()).reversed());
+        grid.sort(Comparator.comparingDouble((Car c) -> raceRules.scoreRoll(c.qualifyingRoll) * c.effective()).reversed());
         Map<Long, Integer> gridPositions = new HashMap<>();
         for(int i = 0; i < grid.size(); i++)
             gridPositions.put(grid.get(i).driverId, i + 1);
@@ -450,7 +476,7 @@ final class TestWorld {
             }
             double gridBonus = raceRules.gridBonusPercent(gridPositions.get(car.driverId), grid.size());
             bonuses.put(car.driverId, gridBonus);
-            scores.put(car.driverId, car.raceRoll * car.effective() * (1 + gridBonus / 100.0));
+            scores.put(car.driverId, raceRules.scoreRoll(car.raceRoll) * car.effective() * (1 + gridBonus / 100.0));
             statuses.put(car.driverId, raceRules.statusFor(car.raceRoll, distanceKm));
         }
         List<Car> order = new ArrayList<>(cars);
@@ -496,7 +522,7 @@ final class TestWorld {
                     lapsCompleted = OptionalInt.of(laps / 2);
             }
             entries.add(new RaceEntry(car.driverId, car.teamId, car.driverRating, car.driverAdjustment, car.teamRating, car.teamAdjustment,
-                car.qualifyingRoll, car.qualifyingRoll * car.effective(),
+                car.qualifyingRoll, raceRules.scoreRoll(car.qualifyingRoll) * car.effective(),
                 raced ? OptionalInt.of(gridPositions.get(car.driverId)) : OptionalInt.empty(),
                 raced ? OptionalInt.of(car.raceRoll) : OptionalInt.empty(),
                 raced ? OptionalDouble.of(bonuses.get(car.driverId)) : OptionalDouble.empty(),

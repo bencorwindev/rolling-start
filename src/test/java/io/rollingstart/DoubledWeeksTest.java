@@ -79,8 +79,9 @@ public class DoubledWeeksTest {
             w.toStep(5);
             Map<Long, List<Integer>> weeks = OffseasonRunner.suggestedWeekends(w.world);
             assertEquals(List.of(1, 1, 3), weeks.get(w.formula.getId()));
+            Map<Long, Map<Integer, String>> names = OffseasonRunner.suggestedRaceNames(w.world);   // fetched with the rest, as the calendars page does
             w.world.setCalendars(OffseasonRunner.suggestedCalendars(w.world), OffseasonRunner.suggestedRaceLengths(w.world), weeks, OffseasonRunner.suggestedGuestRaces(w.world));
-            w.world.setRaceNames(OffseasonRunner.suggestedRaceNames(w.world));
+            w.world.setRaceNames(names);
             assertEquals(List.of(1, 2, 4), w.world.upcomingWeekends().get(w.formula.getId()));
             assertEquals(Map.of(w.formula.getId(), Map.of(2, "Night Race")), w.world.upcomingRaceNames());
         }

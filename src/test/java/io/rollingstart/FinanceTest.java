@@ -53,6 +53,8 @@ public class FinanceTest {
             assertEquals(450_000, economy.runningCosts(500_000, 1));
             assertEquals(575_000, economy.runningCosts(500_000, 2));
             assertEquals(825_000, economy.runningCosts(500_000, 4));
+            assertEquals(825_000, economy.runningCosts(500_000, 8));    // 1.3.1: cars past the fourth add nothing
+            assertEquals(825_000, economy.runningCosts(500_000, 10));
             assertThrows(IllegalArgumentException.class, () -> economy.runningCosts(500_000, 0));
         }
         @Test void oneCarCostsLessInTheBooks(){

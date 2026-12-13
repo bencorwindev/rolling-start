@@ -143,6 +143,32 @@ public class OffseasonRunnerTest {
         }
     }
 
+    // 1.3.1: calendars already set at the pause (such as written into a save) come back as the suggestions
+    @Nested class SetCalendars {
+        @Test void areSuggestedAgainAfterLoading() throws Exception {
+            TestWorld w = closed(6);
+            OffseasonRunner runner = runner(6);
+            runner.advance(w.world);
+            Series cup = w.world.addSeries("Sprint Cup", w.world.addPyramid("Sprint", 0.5).getID(), 1, 1, 3, 4, w.simple.getId(), RaceLength.laps(10));
+            runner.finishAdditions(w.world);
+            nameAll(runner, w.world);
+            assertEquals(Pause.CALENDARS, runner.advance(w.world));
+            Map<Long, List<Long>> calendars = new LinkedHashMap<>(OffseasonRunner.suggestedCalendars(w.world));
+            calendars.put(cup.getId(), List.of(w.oval.getId(), w.road.getId()));
+            w.world.setCalendars(calendars, Map.of(), Map.of(cup.getId(), List.of(3, 7)));
+            w.world.setRaceNames(Map.of(cup.getId(), Map.of(7, "Sprint Classic")));
+            Path file = dir.resolve("set.rollingstart");
+            new JsonWorldStore().save(w.world, file);
+            World loaded = new JsonWorldStore().load(file);
+            assertEquals(5, loaded.offseasonStep());
+            assertEquals(List.of(w.oval.getId(), w.road.getId()), OffseasonRunner.suggestedCalendars(loaded).get(cup.getId()));
+            assertEquals(List.of(3, 7), OffseasonRunner.suggestedWeekends(loaded).get(cup.getId()));
+            assertEquals("Sprint Classic", OffseasonRunner.suggestedRaceNames(loaded).get(cup.getId()).get(7));
+            assertEquals(Pause.SEASON_STARTED, runner(6).confirmCalendars(loaded, OffseasonRunner.suggestedCalendars(loaded), OffseasonRunner.suggestedRaceLengths(loaded),
+                OffseasonRunner.suggestedWeekends(loaded), OffseasonRunner.suggestedGuestRaces(loaded), OffseasonRunner.suggestedRaceNames(loaded)));
+        }
+    }
+
     @Nested class Saving {
         // A career saved while new teams wait for names resumes there, with the same plan
         @Test void resumesAtThePause() throws Exception {

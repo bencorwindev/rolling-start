@@ -36,6 +36,7 @@ import java.util.OptionalLong;
 // Claims on the same driver: being a team's reserve beats an academy claim;
 // among teams making the same kind of claim, higher tier goes first, then higher
 // pyramid prestige. A driver standing in for one team can't be called away again.
+// 1.3.1: a stand-in must be eligible to race in the series (World.mayRaceIn).
 // Exact rating ties are drawn.
 //
 // Before injuries, mid-season drops and their permanent replacements run (see MidSeasonMarket).

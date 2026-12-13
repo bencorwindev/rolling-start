@@ -88,7 +88,7 @@ public final class Game {
 
     public void autosave() throws IOException {
         if(world != null)
-            saves.save(world, saveName);
+            saves.saveInBackground(world, saveName);   // 1.3.1: written in the background; see SaveManager
     }
 
     // Where the career stands, and so what the player can do next

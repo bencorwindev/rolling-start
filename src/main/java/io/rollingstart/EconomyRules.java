@@ -9,6 +9,8 @@ import java.math.RoundingMode;
 // pyramid's lowest tier, doubling for each tier up.
 // Running costs, paid by every team that raced: the threshold x (runningCostBase +
 // runningCostPerCar x the series' cars per team), so 1.15x the threshold at two cars.
+// 1.3.1: only the first runningCostMaxCars cars add to it (1.65x the threshold at four or
+// more), so series with big teams (a Tour de France, karting) can make money (Ben).
 public record EconomyRules(
         long lowestTierDebtThreshold,
         double tierIncomeMultiplier,
@@ -21,7 +23,8 @@ public record EconomyRules(
         double minimumSalaryShare,
         double reserveSalaryMinShare,
         double runningCostBase,
-        double runningCostPerCar) {
+        double runningCostPerCar,
+        int runningCostMaxCars) {
 
     public EconomyRules {
         if(lowestTierDebtThreshold < 1)
@@ -37,6 +40,8 @@ public record EconomyRules(
         share(reserveSalaryMinShare, "Reserve salary share");
         nonNegative(runningCostBase, "Running cost base");
         nonNegative(runningCostPerCar, "Running cost per car");
+        if(runningCostMaxCars < 1)
+            throw new IllegalArgumentException("Running cost car limit must be at least 1");
     }
 
     private static void nonNegative(double value, String label){
@@ -49,7 +54,7 @@ public record EconomyRules(
     }
 
     public static EconomyRules defaults(){
-        return new EconomyRules(500_000, 1.6, 1.5, 0.125, 0.05, 0.05, 0.10, 0.10, 0.80, 0.5, 0.65, 0.25);
+        return new EconomyRules(500_000, 1.6, 1.5, 0.125, 0.05, 0.05, 0.10, 0.10, 0.80, 0.5, 0.65, 0.25, 4);
     }
 
     // Debt threshold for a team at `tier` in a pyramid whose lowest tier is `lowestTier`
@@ -67,7 +72,7 @@ public record EconomyRules(
         if(carsPerTeam < 1)
             throw new IllegalArgumentException("Cars per team must be at least 1");
         return round(BigDecimal.valueOf(threshold).multiply(BigDecimal.valueOf(runningCostBase)
-            .add(BigDecimal.valueOf(runningCostPerCar).multiply(BigDecimal.valueOf(carsPerTeam)))));
+            .add(BigDecimal.valueOf(runningCostPerCar).multiply(BigDecimal.valueOf(Math.min(carsPerTeam, runningCostMaxCars))))));
     }
 
     public long tierIncome(long threshold){

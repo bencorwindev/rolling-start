@@ -17,11 +17,12 @@ import java.util.Objects;
 // is rolled again.
 //
 // It stops where the user decides something:
-//   ADDITIONS  step 4, after cuts and folds: add pyramids, series, scoring systems,
+//   ADDITIONS  step 4, after cuts and folds: add pyramids, series,
 //              tracks or race lengths if you like, then call finishAdditions
 //   NEW_TEAMS  step 4, once new teams are planned: name each one with nameTeam
 //              (world.pendingNewTeams() lists them), then call advance
-//   CALENDARS  step 5: call confirmCalendars, with suggestedCalendars or your own
+//   CALENDARS  step 5: add or switch scoring systems if you like (the grids are known),
+//              then call confirmCalendars, with suggestedCalendars or your own
 // and returns SEASON_STARTED once step 12 has started the new season.
 public final class OffseasonRunner {
     public enum Pause { ADDITIONS, NEW_TEAMS, CALENDARS, SEASON_STARTED }
@@ -116,8 +117,11 @@ public final class OffseasonRunner {
         return advance(world);
     }
 
-    // Last season's calendars for every series that raced; a series added this offseason has none and needs one
+    // Last season's calendars for every series that raced; a series added this offseason has none and needs one.
+    // 1.3.1: calendars already set this offseason (such as ones written into a save) are suggested instead.
     public static Map<Long, List<Long>> suggestedCalendars(World world){
+        if(world.upcomingCalendars().isPresent())
+            return world.upcomingCalendars().get();
         Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
         Map<Long, List<Long>> calendars = new LinkedHashMap<>();
         for(Series series : world.allSeries())
@@ -128,6 +132,8 @@ public final class OffseasonRunner {
 
     // Last season's races open to guests (they go with the suggested calendars)
     public static Map<Long, java.util.Set<Integer>> suggestedGuestRaces(World world){
+        if(world.upcomingCalendars().isPresent())
+            return world.upcomingGuestRaces();
         Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
         return Map.copyOf(last.getGuestRaces());
     }
@@ -152,6 +158,8 @@ public final class OffseasonRunner {
 
     // Last season's race names (they go with the suggested calendars and weekends)
     public static Map<Long, Map<Integer, String>> suggestedRaceNames(World world){
+        if(world.upcomingCalendars().isPresent())
+            return world.upcomingRaceNames();
         Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
         return world.raceNamesOf(last.getYear());
     }
@@ -159,6 +167,8 @@ public final class OffseasonRunner {
     // Last season's race weeks, for the series that raced (they go with the suggested calendars; the
     // same weeks give the same rounds, so last season's lengths, guest races and names still fit)
     public static Map<Long, List<Integer>> suggestedWeekends(World world){
+        if(world.upcomingCalendars().isPresent())
+            return world.upcomingWeeks();
         Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
         return Map.copyOf(last.getWeeks());
     }
@@ -172,6 +182,8 @@ public final class OffseasonRunner {
 
     // Last season's races with their own length, for the series that raced (they go with the suggested calendars)
     public static Map<Long, Map<Integer, io.rollingstart.RaceLength>> suggestedRaceLengths(World world){
+        if(world.upcomingCalendars().isPresent())
+            return world.upcomingRaceLengths();
         Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
         return Map.copyOf(last.getRaceLengths());
     }

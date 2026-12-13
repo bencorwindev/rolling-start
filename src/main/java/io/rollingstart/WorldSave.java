@@ -33,11 +33,14 @@ record WorldSave(
         List<GuestEntrySave> guestEntries,     // null before 1.2
         List<RaceNameSave> raceNames) {        // null before 1.3
 
-    static final int FORMAT = 13;   // 2: car numbers, driver codes, abbreviations, new rule groups; 3: subsidized salaries are full pay;
+    static final int FORMAT = 16;   // 2: car numbers, driver codes, abbreviations, new rule groups; 3: subsidized salaries are full pay;
                                    // 4: race lengths per series, earlier names; 5: per-race lengths, new rule values;
                                    // 6: 1.1 market and academy values; 7: 1.2 weekends, guests; 8: expansion per open place;
                                    // 9: running costs, balances capped; 10: tier income 1.6; 11: drops scaled to calendar length;
-                                   // 12: career pathways, more re-signing (see SaveUpgrades)
+                                   // 12: career pathways, more re-signing (see SaveUpgrades); 13: kart and motorbike disciplines;
+                                   // 14: race entries saved as rows (RaceEntryRows; older entries still read as objects);
+                                   // 15: running costs stop growing past runningCostMaxCars (from the defaults);
+                                   // 16: race pace over luck (roll base, team drift, car strength in the market; see SaveUpgrades)
 
     // earlierNames: oldest first, each with the last season it was used (never null after loading)
     record PyramidSave(long id, String name, double prestige, String abbreviation, List<EarlierName> earlierNames){}

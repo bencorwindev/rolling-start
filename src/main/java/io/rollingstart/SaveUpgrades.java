@@ -23,6 +23,8 @@ import java.util.Set;
 // Format 8 saves had no running costs, and their organizations' balances are capped
 // (see fromEight). Format 9 saves on the old tier income move to the new one (fromNine).
 // Format 10 saves get the drop reference season (fromTen).
+// Format 14 and earlier saves get the running cost car limit (fromFourteen).
+// Format 15 and earlier saves move to race pace over luck (fromFifteen).
 final class SaveUpgrades {
     private SaveUpgrades(){}
 
@@ -52,6 +54,10 @@ final class SaveUpgrades {
             fromEleven(root, gson);
         if(version < 13)
             fromTwelve(root, gson);
+        if(version < 15)
+            fromFourteen(root, gson);
+        if(version < 16)
+            fromFifteen(root, gson);
         root.addProperty("format", WorldSave.FORMAT);
     }
 
@@ -287,5 +293,29 @@ final class SaveUpgrades {
     private static JsonArray array(JsonObject root, String key){
         JsonElement value = root.get(key);
         return value != null && value.isJsonArray() ? value.getAsJsonArray() : new JsonArray();
+    }
+
+    // 1.3.1: running costs stop growing past runningCostMaxCars cars; the new rule value comes
+    // from the defaults. Seasons already settled keep what they paid.
+    private static void fromFourteen(JsonObject root, Gson gson){
+        JsonObject rules = root.getAsJsonObject("rules");
+        if(rules != null)
+            fillMissing(rules, gson.toJsonTree(Rules.defaults()).getAsJsonObject());
+    }
+
+    // 1.3.1: closer to real racing, with room for upsets (Ben). New rule values come from the
+    // defaults (the roll base and stars refusing slow cars); values still on the old defaults
+    // move: teams drift back to the centre 10% a season (was 25%) by up to 0.20 either way
+    // (was 0.15), drivers weigh the car 2.0 (was 0.5), and race gaps scale 0.11 (was 0.05) to
+    // keep the field as spread out. A value someone changed stays.
+    private static void fromFifteen(JsonObject root, Gson gson){
+        JsonObject rules = root.getAsJsonObject("rules");
+        if(rules == null)
+            return;
+        fillMissing(rules, gson.toJsonTree(Rules.defaults()).getAsJsonObject());
+        replaceIf(rules.getAsJsonObject("progression"), "teamReversionShare", 0.25, 0.10);
+        replaceIf(rules.getAsJsonObject("progression"), "teamRandomRange", 0.15, 0.20);
+        replaceIf(rules.getAsJsonObject("market"), "teamStrengthWeight", 0.5, 2.0);
+        replaceIf(rules.getAsJsonObject("timing"), "gapFactor", 0.05, 0.11);
     }
 }
