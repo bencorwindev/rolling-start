@@ -33,14 +33,15 @@ record WorldSave(
         List<GuestEntrySave> guestEntries,     // null before 1.2
         List<RaceNameSave> raceNames) {        // null before 1.3
 
-    static final int FORMAT = 16;   // 2: car numbers, driver codes, abbreviations, new rule groups; 3: subsidized salaries are full pay;
+    static final int FORMAT = 17;   // 2: car numbers, driver codes, abbreviations, new rule groups; 3: subsidized salaries are full pay;
                                    // 4: race lengths per series, earlier names; 5: per-race lengths, new rule values;
                                    // 6: 1.1 market and academy values; 7: 1.2 weekends, guests; 8: expansion per open place;
                                    // 9: running costs, balances capped; 10: tier income 1.6; 11: drops scaled to calendar length;
                                    // 12: career pathways, more re-signing (see SaveUpgrades); 13: kart and motorbike disciplines;
                                    // 14: race entries saved as rows (RaceEntryRows; older entries still read as objects);
                                    // 15: running costs stop growing past runningCostMaxCars (from the defaults);
-                                   // 16: race pace over luck (roll base, team drift, car strength in the market; see SaveUpgrades)
+                                   // 16: race pace over luck (roll base, team drift, car strength in the market; see SaveUpgrades);
+                                   // 17: track layouts (a track's mainTrackId and layoutName; older saves have none)
 
     // earlierNames: oldest first, each with the last season it was used (never null after loading)
     record PyramidSave(long id, String name, double prestige, String abbreviation, List<EarlierName> earlierNames){}
@@ -62,9 +63,10 @@ record WorldSave(
                       // stages 0 (missing) reads as 1; playoffs null for none; hostSeriesId null unless a class; className null without classes
 
     record TrackSave(long id, String name, Nationality country, TrackType trackType, int lengthMetres,
-                     List<EarlierName> earlierNames, List<Track.EarlierLayout> earlierLayouts, Discipline discipline){   // both lists null when unchanged (and before 1.3); discipline null for circuits (1.3)
+                     List<EarlierName> earlierNames, List<Track.EarlierLayout> earlierLayouts, Discipline discipline,
+                     Long mainTrackId, String layoutName){   // mainTrackId null unless a layout, layoutName null unless named (1.4); both lists null when unchanged (and before 1.3); discipline null for circuits (1.3)
         TrackSave(long id, String name, Nationality country, TrackType trackType, int lengthMetres){
-            this(id, name, country, trackType, lengthMetres, null, null, null);
+            this(id, name, country, trackType, lengthMetres, null, null, null, null, null);
         }
     }
 

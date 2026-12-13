@@ -2,6 +2,7 @@ package io.rollingstart;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 // A circuit. Its length and type determine its lap time (speeds per type live
 // in Rules). Tracks can be fictional; home races (track country = driver or team
@@ -11,11 +12,18 @@ import java.util.List;
 // Earlier names and layouts are kept with the last season they were used in, so past
 // races keep the track as it was; changes in setup simply replace them. A track that has
 // never been on a calendar can be removed.
+//
+// 1.4: a track can have several layouts (Indianapolis: the oval and the road course). Each
+// layout is a Track of its own, raced and kept like any other, that points to its main
+// track and adds its layout name to the main track's: "Indianapolis Motor Speedway (Road
+// Course)". Its own name stays underneath, so it can be made a separate track again.
 public class Track {
     private final long id;
     private final NameHistory name;
     private Layout current;
     private final List<EarlierLayout> earlier = new ArrayList<>();   // oldest first
+    private Track main;          // 1.4: the track this is a layout of, null for a main track
+    private String layoutName;   // 1.4: always set for a layout; a main track's own layout may have one too
 
     // A track's configuration
     public record Layout(Nationality country, TrackType trackType, int lengthMetres) {
@@ -73,6 +81,38 @@ public class Track {
         return discipline;
     }
 
+    // 1.4: null main makes it a separate track. World checks who may join whom.
+    void joinTo(Track mainTrack, String newLayoutName){
+        if(mainTrack != null && (newLayoutName == null || newLayoutName.isBlank()))
+            throw new IllegalArgumentException("A layout needs a name");
+        main = mainTrack;
+        nameLayout(newLayoutName);
+    }
+
+    void nameLayout(String newName){
+        if(main != null && (newName == null || newName.isBlank()))
+            throw new IllegalArgumentException("A layout needs a name");
+        layoutName = newName == null || newName.isBlank() ? null : newName.strip();
+    }
+
+    public boolean isLayout(){
+        return main != null;
+    }
+
+    // The track this is a layout of, or itself
+    public Track getMain(){
+        return main == null ? this : main;
+    }
+
+    public Optional<String> getLayoutName(){
+        return Optional.ofNullable(layoutName);
+    }
+
+    // The name it has (or would have) as a track of its own
+    public String getOwnName(){
+        return name.current();
+    }
+
     // Loading
     void restoreHistory(List<EarlierName> names, List<EarlierLayout> layouts){
         name.restore(names);
@@ -118,10 +158,10 @@ public class Track {
         return id;
     }
     public String getName(){
-        return name.current();
+        return main == null ? name.current() : main.getName() + " (" + layoutName + ")";
     }
     public String getName(int season){
-        return name.in(season);
+        return main == null ? name.in(season) : main.getName(season) + " (" + layoutName + ")";
     }
     public List<EarlierName> getEarlierNames(){
         return name.earlier();

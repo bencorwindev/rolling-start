@@ -247,6 +247,8 @@ public final class GameServer {
                 return state();
             case "/tracks": return tracks();
             case "/universe": return universe();
+            case "/track-list": return TrackViews.tracks(game.requireWorld());
+            case "/track": return TrackViews.track(game.requireWorld(), longParam(query, "id"));
             case "/drivers": return BrowseViews.drivers(game.requireWorld(), query.get("filter"), query.get("q"));
             case "/driver": return BrowseViews.driver(game.requireWorld(), longParam(query, "id"));
             case "/teams": return BrowseViews.teams(game.requireWorld());
@@ -254,6 +256,11 @@ public final class GameServer {
             case "/organizations": return BrowseViews.organizations(game.requireWorld());
             case "/organization": return BrowseViews.organization(game.requireWorld(), longParam(query, "id"));
             case "/history": return BrowseViews.history(game.requireWorld());
+            case "/season-preview": return PreviewViews.preview(game.requireWorld(), query.containsKey("year") ? intParam(query, "year") : null,
+                query.containsKey("series") ? longParam(query, "series") : null);
+            case "/rookie-classes": return RookieViews.classes(game.requireWorld());
+            case "/rookie-class": return RookieViews.rookieClass(game.requireWorld(), intParam(query, "year"));
+            case "/dynasties": return DynastyViews.dynasties(game.requireWorld());
             case "/hall-of-fame": return BrowseViews.hallOfFame(game.requireWorld());
             case "/points-progression": return RivalryViews.pointsProgression(game.requireWorld(), longParam(query, "series"), intParam(query, "year"));
             case "/news": {
@@ -385,9 +392,10 @@ public final class GameServer {
                 requirePost(post);
                 World world = game.requireWorld();
                 Track target = world.track((long) number(body, "trackId"));
-                String newName = string(body, "name");
-                if(!newName.strip().equals(target.getName()))
-                    world.renameTrack(target.getId(), newName);
+                if(body.has("name") && !string(body, "name").strip().equals(target.getName()))
+                    world.renameTrack(target.getId(), string(body, "name"));
+                if(body.has("layoutName") && !body.get("layoutName").getAsString().strip().equals(target.getLayoutName().orElse("")))
+                    world.renameLayout(target.getId(), body.get("layoutName").getAsString());   // 1.4; blank clears a main track's
                 if(body.has("type")){
                     Nationality country = Nationality.valueOf(string(body, "country"));
                     io.rollingstart.TrackType type = io.rollingstart.TrackType.valueOf(string(body, "type"));
@@ -400,6 +408,21 @@ public final class GameServer {
                 game.autosave();
                 return universe();
             }
+            case "/universe/layout":   // 1.4: a new layout of a track
+                requirePost(post);
+                game.requireWorld().addLayout((long) number(body, "trackId"), string(body, "layoutName"), io.rollingstart.TrackType.valueOf(string(body, "type")), (int) number(body, "lengthMetres"), discipline(body));
+                game.autosave();
+                return universe();
+            case "/universe/join-track":   // 1.4: a track becomes a layout of another
+                requirePost(post);
+                game.requireWorld().joinTrack((long) number(body, "trackId"), (long) number(body, "mainTrackId"), string(body, "layoutName"));
+                game.autosave();
+                return universe();
+            case "/universe/separate-layout":   // 1.4: and back
+                requirePost(post);
+                game.requireWorld().separateLayout((long) number(body, "trackId"));
+                game.autosave();
+                return universe();
             case "/universe/remove-track":
                 requirePost(post);
                 game.requireWorld().removeTrack((long) number(body, "trackId"));
@@ -735,6 +758,7 @@ public final class GameServer {
         view.put("series", world.series(seriesId).getName(year));
         view.put("round", round);
         view.put("track", track.getName(year));
+        view.put("trackId", track.getId());
         view.put("raceName", world.raceName(seriesId, year, round).orElse(null));
         view.put("trackType", track.getTrackType(year).name());
         view.put("country", track.getCountry(year).name());
@@ -1095,10 +1119,17 @@ public final class GameServer {
 
     private List<Map<String, Object>> tracks(){
         List<Map<String, Object>> rows = new ArrayList<>();
-        for(Track t : game.requireWorld().tracks())
-            rows.add(Map.of("id", t.getId(), "name", t.getName(), "type", t.getTrackType().name(), "country", t.getCountry().name(), "lengthMetres", t.getLengthMetres(),
-                "used", game.requireWorld().trackUsed(t.getId()), "earlierNames", t.getEarlierNames().stream().map(io.rollingstart.EarlierName::name).toList(),
-                "discipline", t.getDiscipline().name()));
+        for(Track main : game.requireWorld().tracks())
+            if(!main.isLayout())
+                for(Track t : game.requireWorld().layoutsOf(main.getId())){   // 1.4: each track followed by its layouts
+                    Map<String, Object> row = new LinkedHashMap<>(Map.of("id", t.getId(), "name", t.getName(), "type", t.getTrackType().name(), "country", t.getCountry().name(), "lengthMetres", t.getLengthMetres(),
+                        "used", game.requireWorld().trackUsed(t.getId()), "earlierNames", t.getEarlierNames().stream().map(io.rollingstart.EarlierName::name).toList(),
+                        "discipline", t.getDiscipline().name()));
+                    row.put("mainTrackId", t.isLayout() ? main.getId() : null);
+                    row.put("layoutName", t.getLayoutName().orElse(null));
+                    row.put("ownName", t.getOwnName());
+                    rows.add(row);
+                }
         return rows;
     }
 

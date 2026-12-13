@@ -100,6 +100,7 @@ const posClass = position => position >= 1 && position <= 3 ? "p" + position : "
 const link = (href, ...children) => el("a", { class: "link", href }, ...children);
 const driverA = (id, ...children) => id === null || id === undefined ? el("span", {}, ...children) : link("#/driver/" + id, ...children);
 const teamA = (id, ...children) => id === null || id === undefined ? el("span", {}, ...children) : link("#/team/" + id, ...children);
+const trackA = (id, ...children) => link("#/track/" + id, ...children);   // 1.4: a layout's ID opens its track with that layout picked
 const orgA = (id, ...children) => link("#/org/" + id, ...children);
 const driverChip = d => el("span", { class: "chip" }, flag(d.nationality), driverA(d.id, el("span", { class: "code" }, d.code), el("span", { class: "name" }, d.name)));
 const teamChip = t => el("span", { class: "chip" }, flag(t.nationality), teamA(t.id, t.name));
@@ -107,14 +108,55 @@ function money(amount, signed = false) {
   const abs = Math.abs(amount);
   const text = abs >= 1e6 ? (abs / 1e6).toFixed(abs >= 1e8 ? 0 : 2) + "M" : abs >= 1e3 ? Math.round(abs / 1e3) + "k" : String(abs);
   const sign = amount < 0 ? "−" : signed && amount > 0 ? "+" : "";
-  return el("span", { class: "money" + (signed ? (amount < 0 ? " neg" : amount > 0 ? " pos" : "") : (amount < 0 ? " neg" : "")) }, sign + "$" + text);
+  return el("span", { "data-sort": amount, class: "money" + (signed ? (amount < 0 ? " neg" : amount > 0 ? " pos" : "") : (amount < 0 ? " neg" : "")) }, sign + "$" + text);
 }
 
-function table(headers, rows) {
-  return el("div", { class: "table-wrap" },
-    el("table", {},
-      el("thead", {}, el("tr", {}, headers.map(h => el("th", { class: h.num ? "num" : "" }, h.label)))),
-      el("tbody", {}, rows)));
+// What a cell sorts by: its own data-sort, else a name or link in it, else its text
+function sortValue(cell, num) {
+  const marked = cell.getAttribute("data-sort") ?? cell.querySelector("[data-sort]")?.getAttribute("data-sort");
+  if (marked !== null && marked !== undefined) return Number(marked);
+  const text = (cell.querySelector(".name") || cell.querySelector("a") || cell).textContent.trim();
+  if (!num) return text === "–" ? "" : text;
+  const n = parseFloat(text.replace("−", "-").replace(/,/g, ""));
+  return Number.isNaN(n) ? "" : n;
+}
+
+// `sort` makes the headings sort the rows (1.4): numbers biggest first, text A-Z, again to reverse,
+// and empty cells always last. `number` is a number column that isn't right-aligned. A heading with `up` starts from the smallest; `fixed` doesn't sort.
+// `limit` shows only so many rows until "Show all". `key` remembers the sort while the game is open.
+const tableSorts = {};
+function table(headers, rows, { sort = false, limit = 0, key = null } = {}) {
+  const body = el("tbody", {});
+  let order = rows.slice(), by = key && tableSorts[key] || null, all = !limit || rows.length <= limit;
+  const box = el("div", {});
+  const heads = headers.map((h, i) => {
+    if (!sort || h.fixed || !h.label) return el("th", { class: h.num ? "num" : "" }, h.label);
+    const button = el("button", { type: "button", class: "sort" }, h.label);
+    button.addEventListener("click", () => {
+      by = { column: i, down: by && by.column === i ? !by.down : !!(h.num || h.number) && !h.up };
+      if (key) tableSorts[key] = by;
+      draw();
+    });
+    return el("th", { class: h.num ? "num" : "" }, button);
+  });
+  const more = el("button", { type: "button", class: "ghost" }, "Show all " + rows.length);
+  more.addEventListener("click", () => { all = true; draw(); });
+  const draw = () => {
+    if (by && headers[by.column]) {
+      const values = new Map(rows.map(r => [r, sortValue(r.children[by.column], headers[by.column].num || headers[by.column].number)]));
+      order = rows.slice().sort((x, y) => {
+        const [a, b] = [values.get(x), values.get(y)];
+        if (a === "" || b === "") return (a === "") - (b === "");
+        return (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true })) * (by.down ? -1 : 1);
+      });
+      heads.forEach((th, i) => i === by.column ? th.setAttribute("aria-sort", by.down ? "descending" : "ascending") : th.removeAttribute("aria-sort"));
+    }
+    body.replaceChildren(...(all ? order : order.slice(0, limit)));
+    more.hidden = all;
+  };
+  draw();
+  box.append(el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, el("tr", {}, heads)), body)), more);
+  return box;
 }
 
 // ------------------------------------------------------------------ state and views
@@ -152,13 +194,13 @@ function render() {
   const { page, id, extra } = route();
   for (const a of nav.querySelectorAll("a")) {
     const target = a.getAttribute("href").replace(/^#\/?/, "");
-    const current = target === "" ? page === "" : page.startsWith(target.replace(/s$/, "")) || (target === "teams" && page === "org") || (target === "history" && page === "table");
+    const current = target === "" ? page === "" : page.startsWith(target.replace(/s$/, "")) || (target === "teams" && page === "org") || (target === "news" && page === "preview") || (target === "history" && (page === "table" || page === "classes" || page === "class"));
     if (current) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   if (!state.open) return renderMenu();
   if (browsing && page) {
     const pages = { news: renderNews, fame: renderFame, records: renderRecords, drivers: renderDrivers, driver: () => renderDriver(id), teams: renderTeams, team: () => renderTeam(id),
-      org: () => renderOrg(id), orgs: renderOrgs, history: renderHistory, table: () => renderTable(id, extra) };
+      tracks: renderTracks, track: () => renderTrack(id), org: () => renderOrg(id), orgs: renderOrgs, preview: () => renderPreview(id, extra), classes: renderClasses, class: () => renderClass(id), history: renderHistory, table: () => renderTable(id, extra) };
     if (pages[page]) {
       window.scrollTo(0, 0);
       return Promise.resolve(pages[page]()).catch(e => fill(app, el("h1", {}, "Not found"), el("p", { class: "sub" }, e.message)));
@@ -255,7 +297,7 @@ function renderSeason() {
       })
     : [bar(done, total)];
   show(
-    el("h1", {}, state.year + " season"),
+    el("h1", {}, state.year + " season"), state.completedRounds === 0 ? el("p", { class: "sub" }, link("#/preview/" + state.year + "/" + view.series, "Read the season preview →")) : null,
     el("p", { class: "sub" }, inSeason ? "Week " + (state.nextWeek ?? done + 1) + " of " + (state.weekCount || total) + " is next." : "Chequered flag: every round has run. Close the season to crown the champions and begin the offseason."),
     el("div", { class: "panel flag" }, el("div", { class: "actions" }, inSeason ? next : null, finish), progress),
     latestPanel(),
@@ -336,8 +378,8 @@ async function fillResults(body, series) {
   const staged = s.stages.length > 0;
   fill(body, 
     crumb(series),
-    el("div", { class: "actions" }, picker, el("h2", { style: "margin:0" }, flag(data.country), data.raceName || data.track), trackTag(data.trackType),
-      el("span", { class: "muted" }, (data.raceName ? data.track + " · " : "") + data.laps + " laps")),
+    el("div", { class: "actions" }, picker, el("h2", { style: "margin:0" }, flag(data.country), data.raceName || trackA(data.trackId, data.track)), trackTag(data.trackType),
+      el("span", { class: "muted" }, data.raceName ? [trackA(data.trackId, data.track), " · "] : null, data.laps + " laps")),
     summary,
     table([{ label: "Pos" }, { label: "No." }, { label: "Driver" }, { label: "Team" }, { label: "Grid", num: true }, { label: "+/-", num: true }, { label: "Time / status" },
       ...(staged ? [{ label: "Stage pts", num: true }] : []), { label: "Pts", num: true }],
@@ -516,7 +558,51 @@ function calendarEditor(seriesList, tracks, calendars, lengths, weekends = {}, g
             el("span", {}, el("span", { class: "muted" }, (i + 1) + ". "), flag(byId[id].country), byId[id].name, trackTag(byId[id].type), disciplineTag(byId[id].discipline)),
             name, raceLengthControl(own, i, s), guestToggle(open, i), up, remove);
         })),
-        el("div", { style: "margin-top:10px" }, add));
+        el("div", { class: "actions", style: "margin-top:10px" }, add, copyFrom(), ...shifters()));
+    };
+    // 1.4: another series' races, as they are in the editor now: its weeks, tracks and race names.
+    // Lengths stay this series' own, and races on tracks it can't use are left out.
+    const copyFrom = () => {
+      const from = seriesList.filter(x => x.id !== s.id);
+      if (!from.length) return null;
+      const pick = el("select", { "aria-label": "Copy another series' calendar to " + s.name }, el("option", { value: "" }, "Copy a calendar…"), from.map(x => el("option", { value: x.id }, x.crumb || x.name)));
+      pick.addEventListener("change", () => {
+        const other = from.find(x => x.id === Number(pick.value));
+        if (!other) return;
+        if (!(calendars[other.id] || []).length) { toast(other.name + " has no races yet"); pick.value = ""; return; }
+        const fits = calendars[other.id].map((id, i) => i).filter(i => racesAt(s.discipline || "CAR", byId[calendars[other.id][i]].discipline || "CAR"));
+        const left = [...new Set(calendars[other.id].filter((id, i) => !fits.includes(i)).map(id => byId[id].name))];
+        if (!fits.length) { toast(s.name + " can't race on any of " + other.name + "'s tracks"); pick.value = ""; return; }
+        if (calendars[s.id].length && !confirm("Replace " + s.name + "'s calendar with " + other.name + "'s?")) { pick.value = ""; return; }
+        const put = (target, values) => target.splice(0, target.length, ...values);
+        put(calendars[s.id], fits.map(i => calendars[other.id][i]));
+        put(weekends[s.id], fits.map(i => (weekends[other.id] || [])[i] ?? i + 1));
+        put(names[s.id], fits.map(i => (names[other.id] || [])[i] ?? null));
+        put(lengths[s.id], fits.map(() => null));
+        put(guests[s.id], fits.map(() => false));
+        draw();
+        toast(fits.length + (fits.length === 1 ? " race" : " races") + " copied from " + other.name + (left.length ? ". Left out, as " + s.name + " can't race there: " + left.join(", ") : ""));
+      });
+      return pick;
+    };
+    // 1.4: the whole calendar earlier or later
+    const shifters = () => {
+      const when = weekends[s.id];
+      if (!when.length) return [];
+      const by = numberInput(1, { min: 1, max: 51, class: "small", "aria-label": "Weeks to move", style: "width:4.5em" });
+      const move = (label, sign) => {
+        const b = el("button", { type: "button", class: "small ghost" }, label);
+        b.addEventListener("click", () => {
+          const n = sign * Math.round(Number(by.value));
+          if (!n) return;
+          const first = Math.min(...when) + n, last = Math.max(...when) + n;
+          if (first < 1 || last > 52) return toast("That would put a race in week " + (first < 1 ? first : last) + "; weeks run from 1 to 52");
+          when.forEach((w, i) => { when[i] = w + n; });
+          draw();
+        });
+        return b;
+      };
+      return [el("span", { class: "muted" }, "Move all races by"), by, el("span", { class: "muted" }, "weeks"), move("Earlier", -1), move("Later", 1)];
     };
     draw();
     return panel;
@@ -562,8 +648,13 @@ function orderedSeries(pyramids, series) {
 
 // 1.3: editing a track: rename (past races keep the old name), and with layouts on, its country,
 // type and length from the coming season, or removing one that has never been on a calendar
+// mainTrackId is only sent for a layout, so "== null" below also covers a missing one
 function trackEditor(tracks, nations, layouts, onSave) {
   const sorted = [...tracks].sort((a, b) => a.name.localeCompare(b.name));
+  const isMain = t => tracks.some(x => x.mainTrackId === t.id);
+  const layoutName = el("input", { maxlength: 60 });   // 1.4
+  const layoutField = field("Layout name", layoutName);
+  const separate = el("button", { type: "button", class: "ghost" }, "Make it a separate track");
   const which = el("select", { "aria-label": "Track" }, sorted.map(t => el("option", { value: t.id }, t.name)));
   const name = el("input", { maxlength: 60 });
   const country = el("select", {}, options(nations, n => n.code));
@@ -577,14 +668,19 @@ function trackEditor(tracks, nations, layouts, onSave) {
   const load = () => {
     const t = current();
     if (!t) return;
+    const layout = t.mainTrackId != null;
+    nameField.hidden = layout; layoutField.hidden = !layout && !isMain(t); country.disabled = layout;   // a layout takes its track's name and country
+    layoutName.value = t.layoutName || ""; layoutName.placeholder = layout ? "" : "optional, e.g. Oval"; separate.hidden = !layouts || !layout;
     name.value = t.name; country.value = t.country; type.value = t.type; length.value = (t.lengthMetres / 1000).toFixed(3);
     kind.value = t.discipline || "CAR"; kind.disabled = t.used;   // what it's built for is fixed once it's been on a calendar
-    remove.hidden = !layouts || t.used;
-    note.textContent = (t.earlierNames.length ? "Earlier: " + t.earlierNames.join(", ") + ". " : "") + (t.used ? "Past races keep the name and layout they ran on." : "Never on a calendar, so it can be removed.");
+    remove.hidden = !layouts || t.used || isMain(t);
+    note.textContent = (t.earlierNames.length ? "Earlier: " + t.earlierNames.join(", ") + ". " : "") + (layout ? "A layout of " + tracks.find(x => x.id === t.mainTrackId).name + ". " : "") + (t.used ? "Past races keep the length and type they ran on." : isMain(t) ? "" : "Never on a calendar, so it can be removed.");
   };
   which.addEventListener("change", load);
   save.addEventListener("click", () => act(save, async () => {
-    const body = { trackId: Number(which.value), name: name.value.trim() };
+    const body = { trackId: Number(which.value) };
+    if (current().mainTrackId == null) body.name = name.value.trim();
+    if (current().mainTrackId != null || isMain(current())) body.layoutName = layoutName.value.trim();
     if (layouts) Object.assign(body, { country: country.value, type: type.value, lengthMetres: Math.round(Number(length.value) * 1000) });
     if (layouts && !current().used) body.discipline = kind.value;
     onSave(await api("/universe/edit-track", body));
@@ -595,12 +691,61 @@ function trackEditor(tracks, nations, layouts, onSave) {
     if (!t || !confirm("Remove " + t.name + "?")) return;
     act(remove, async () => { onSave(await api("/universe/remove-track", { trackId: t.id })); toast(t.name + " removed"); });
   });
+  separate.addEventListener("click", () => {
+    const t = current();
+    if (!confirm("Make " + t.name + " a separate track, called " + t.ownName + "? Its races stay with it.")) return;
+    act(separate, async () => { onSave(await api("/universe/separate-layout", { trackId: t.id })); toast(t.ownName + " is a separate track"); });
+  });
+  const nameField = field("Name", name);
   load();
   if (!sorted.length) return null;
-  return el("div", {}, el("h3", {}, layouts ? "Edit a track" : "Rename a track"),
-    el("div", { class: "form" }, field("Track", which), field("Name", name),
+  return el("div", {}, el("h3", {}, layouts ? "Edit a track" : "Rename a track or layout"),
+    el("div", { class: "form" }, field("Track", which), nameField, layoutField,
       layouts ? field("Country", country) : null, layouts ? field("Type", type) : null, layouts ? field("Length (km)", length) : null, layouts ? field("Built for", kind) : null,
-      note, save, layouts ? remove : null));
+      note, save, layouts ? separate : null, layouts ? remove : null));
+}
+
+// 1.4: a track's layouts: adding one, and joining tracks that are really the same place
+function layoutForms(tracks, onSave) {
+  const mains = tracks.filter(t => t.mainTrackId == null).sort((a, b) => a.name.localeCompare(b.name));
+  if (!mains.length) return null;
+  const post = (button, path, body, message) => act(button, async () => { onSave(await api(path, body())); toast(message()); });
+  const of = el("select", {}, options(mains));
+  const name = el("input", { maxlength: 60, placeholder: "Road Course" });
+  const type = el("select", {}, ["ROAD", "STREET", "OVAL"].map(t => el("option", { value: t }, t.toLowerCase())));
+  const length = numberInput(4.5, { step: 0.001, min: 0.1 });
+  const kind = disciplineSelect(TRACK_DISCIPLINES, "CAR");
+  const add = el("button", { type: "button" }, "Add layout");
+  add.addEventListener("click", () => post(add, "/universe/layout", () => ({ trackId: Number(of.value), layoutName: name.value.trim(), type: type.value, lengthMetres: Math.round(Number(length.value) * 1000), discipline: kind.value }), () => "Layout added"));
+
+  const single = mains.filter(t => !tracks.some(x => x.mainTrackId === t.id));   // a track with layouts can't become one
+  const joining = el("select", {}, options(single));
+  const into = el("select", {});
+  const joinName = el("input", { maxlength: 60, placeholder: "Road Course" });
+  const fillInto = () => {
+    const t = single.find(x => x.id === Number(joining.value));
+    fill(into, ...options(mains.filter(m => t && m.id !== t.id && m.country === t.country)));
+  };
+  joining.addEventListener("change", fillInto);
+  fillInto();
+  const join = el("button", { type: "button" }, "Join");
+  join.addEventListener("click", () => post(join, "/universe/join-track", () => ({ trackId: Number(joining.value), mainTrackId: Number(into.value), layoutName: joinName.value.trim() }), () => "Tracks joined"));
+  // "Indianapolis Motor Speedway Road Course" is probably a layout of "Indianapolis Motor Speedway"
+  const pairs = single.flatMap(t => {
+    const m = mains.filter(x => x.id !== t.id && x.country === t.country && t.name.startsWith(x.name + " ")).sort((a, b) => b.name.length - a.name.length)[0];
+    return m ? [{ t, m, name: t.name.slice(m.name.length).trim() }] : [];
+  });
+  return el("div", {}, el("h3", {}, "Layouts"),
+    el("p", { class: "muted" }, "A track can have several layouts, like an oval and a road course. Each is picked separately in the calendar, and the track's page shows them together."),
+    el("div", { class: "form" }, field("Track", of), field("Layout name", name), field("Type", type), field("Length (km)", length), field("Built for", kind), add),
+    single.length && mains.length > 1 ? el("div", {}, el("h3", {}, "Join two tracks"),
+      el("p", { class: "muted" }, "Makes one track a layout of another in the same country. Its past races and calendars stay, and you can separate them again."),
+      pairs.length ? el("ul", { class: "list" }, pairs.map(p => {
+        const go = el("button", { type: "button", class: "small" }, "Join");
+        go.addEventListener("click", () => post(go, "/universe/join-track", () => ({ trackId: p.t.id, mainTrackId: p.m.id, layoutName: p.name }), () => "Tracks joined"));
+        return el("li", {}, el("span", {}, p.t.name, el("span", { class: "muted" }, " · suggested: " + p.m.name + " (" + p.name + ")")), go);
+      })) : null,
+      el("div", { class: "form" }, field("Make", joining), field("a layout of", into), field("Layout name", joinName), join)) : null);
 }
 
 async function renderCalendars() {
@@ -812,7 +957,8 @@ async function structurePanels(universe, onChange) {
             if (!next.tracks.some(x => x.id === setupDraft.calendars[id][i]))
               for (const part of Object.values(setupDraft)) if (Array.isArray(part[id])) part[id].splice(i, 1);
       onChange(next);
-    }) : null);
+    }) : null,
+    universe.canEditTracks ? layoutForms(universe.tracks, onChange) : null);
 
   return [editPanel(universe, onChange), pyramids, universe.setup ? scoringPanel(universe, onChange) : null, seriesPanel, tracksPanel];
 }
@@ -1207,6 +1353,7 @@ const moneyText = v => { const a = Math.abs(v); return (v < 0 ? "−" : "") + "$
 
 // ------------------------------------------------------------------ browsing
 
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
 const stat = (label, value) => el("div", { class: "stat" }, el("b", {}, value), el("span", {}, label));
 const fact = (label, value) => value === null || value === undefined || value === "" ? null : el("span", {}, label + " ", el("b", {}, value));
 
@@ -1224,14 +1371,14 @@ async function renderDrivers() {
     }));
     const rows = await api("/drivers?filter=" + view.driverFilter + "&q=" + encodeURIComponent(search.value));
     fill(body, el("p", { class: "muted" }, rows.length + (rows.length === 1 ? " driver" : " drivers")),
-      table([{ label: "No." }, { label: "Driver" }, { label: "Age", num: true }, { label: "Seat" }, { label: "Academy" }, { label: "Wins", num: true }, { label: "Titles", num: true }],
+      table([{ label: "No.", number: true, up: true }, { label: "Driver" }, { label: "Age", num: true }, { label: "Seat" }, { label: "Academy" }, { label: "Wins", num: true }, { label: "Titles", num: true }],
         rows.map(d => el("tr", {},
-          el("td", {}, plate(d.number)),
+          el("td", d.number == null ? {} : { "data-sort": d.number }, plate(d.number)),
           el("td", {}, flag(d.nationality), driverA(d.id, el("span", { class: "code" }, d.code), el("span", { class: "name" }, d.name))),
           el("td", { class: "num" }, d.age),
           el("td", { class: "muted" }, d.team ? teamA(d.teamId, d.team) : d.role, d.series ? " · " + d.series : ""),
           el("td", { class: "muted" }, d.academy || ""),
-          el("td", { class: "num" }, d.wins), el("td", { class: "num pts" }, d.titles || "")))));
+          el("td", { class: "num" }, d.wins), el("td", { class: "num pts" }, d.titles || ""))), { sort: true, key: "drivers" }));
   };
   let timer;
   search.addEventListener("input", () => { view.driverSearch = search.value; clearTimeout(timer); timer = setTimeout(load, 200); });
@@ -1246,7 +1393,7 @@ async function renderDriver(id) {
     el("p", { class: "crumb" }, link("#/drivers", "Drivers")),
     el("h1", {}, flag(d.nationality), d.name, " ", d.number ? plate(d.number) : null),
     el("p", { class: "facts" },
-      fact("Code", d.code), fact("Nationality", d.nationalityName), fact(d.retired ? "Retired at" : "Age", d.age), fact("Born", d.born), fact("Debut", d.debut),
+      fact("Code", d.code), fact("Nationality", d.nationalityName), fact(d.retired ? "Retired at" : "Age", d.age), fact("Born", d.born), fact("Debut", link("#/class/" + d.debut, d.debut)),
       fact("Retired", d.retired)),
     el("p", { class: "facts" },
       d.raceTeam ? el("span", {}, "Races for ", teamChip(d.raceTeam)) : (d.retired ? null : el("span", {}, el("b", {}, "Free agent"))),
@@ -1258,11 +1405,11 @@ async function renderDriver(id) {
       stat("Fastest laps", s.fastestLaps), s.stageWins ? stat("Stage wins", s.stageWins) : null, stat("Starts", s.starts), stat("Points", s.points),
       stat("Hall of Fame pts", el("span", { class: d.hallOfFamePoints >= d.hallOfFameThreshold ? "time-purple" : "" }, d.hallOfFamePoints + " / " + d.hallOfFameThreshold))),
     el("section", { class: "panel" }, el("h2", {}, "Seasons"),
-      d.seasons.length ? table([{ label: "Year" }, { label: "Series" }, { label: "Team" }, { label: "Races", num: true }, { label: "Wins", num: true }, { label: "Pts", num: true }, { label: "Pos", num: true }],
+      d.seasons.length ? table([{ label: "Year" }, { label: "Series" }, { label: "Team" }, { label: "Races", num: true }, { label: "Wins", num: true }, { label: "Pts", num: true }, { label: "Pos", num: true, up: true }],
         [...d.seasons].reverse().map(r => el("tr", { class: posClass(r.position) },
           el("td", {}, r.year), el("td", {}, r.final ? link("#/table/" + r.seriesId + "/" + r.year, r.series) : r.series),
           el("td", {}, ...r.teams.map(teamChip)), el("td", { class: "num" }, r.races), el("td", { class: "num" }, r.wins), el("td", { class: "num pts" }, r.points),
-          el("td", { class: "num" }, r.final ? (r.position ?? "–") : "live"))))
+          el("td", { class: "num" }, r.final ? (r.position ?? "–") : "live"))), { sort: true })
         : el("p", { class: "muted" }, "No races yet.")),
     el("section", { class: "panel" }, el("h2", {}, "Contracts"),
       d.contracts.length ? table([{ label: "Type" }, { label: "Team" }, { label: "From" }, { label: "To" }, { label: "Salary", num: true }, { label: "" }],
@@ -1290,13 +1437,74 @@ async function renderTeams() {
   const sections = orderedSeries(state.pyramids, state.series).map(s => {
     const list = active.filter(t => t.seriesId === s.id);
     return el("section", { class: "panel" }, el("p", { class: "crumb" }, s.crumb), el("h2", {}, s.name, el("span", { class: "badge" }, list.length + " teams")),
-      el("div", { class: "cal" }, list.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.nationality), teamA(t.id, t.name)),
-        el("span", { class: "muted", style: "flex:0" }, orgA(t.organization.id, t.organization.name))))));
+      list.length ? table([{ label: "Team" }, { label: "Organization" }, { label: "Since", num: true, up: true }], list.map(t => el("tr", {}, el("td", {}, flag(t.nationality), teamA(t.id, t.name)),
+        el("td", {}, orgA(t.organization.id, t.organization.name)), el("td", { class: "num" }, t.years.slice(0, -1)))), { sort: true }) : null);
   });
   show(el("h1", {}, "Teams"), el("p", { class: "sub" }, link("#/orgs", "All organizations and their money →")), ...sections,
     folded.length ? el("section", { class: "panel" }, el("h2", {}, "Folded"),
       el("div", { class: "cal" }, folded.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.nationality), teamA(t.id, t.name), el("span", { class: "name" }, t.series)),
         el("span", { class: "muted", style: "flex:0" }, t.years + (t.shutDown ? " · shut down" : "")))))) : null);
+}
+
+// 1.4: every track, and a track's page: its races and winners, all layouts together or one at a time
+const km = metres => (metres / 1000).toFixed(3) + " km";
+async function renderTracks() {
+  const tracks = await api("/track-list");
+  const find = el("input", { type: "search", placeholder: "Find a track", "aria-label": "Find a track" });
+  const body = el("div", {});
+  const draw = () => {
+    const q = find.value.trim().toLowerCase();
+    const rows = tracks.filter(t => t.name.toLowerCase().includes(q));
+    fill(body, rows.length ? table([{ label: "Track" }, { label: "Layouts", fixed: true }, { label: "Races", num: true }, { label: "Last raced", num: true }], rows.map(t => el("tr", {},
+      el("td", {}, flag(t.country), trackA(t.id, t.name)),
+      el("td", {}, t.layouts.map(l => el("span", { style: "margin-right:12px" }, t.layouts.length > 1 ? l.name + " " : null, trackTag(l.type), disciplineTag(l.discipline), el("span", { class: "muted" }, " " + km(l.lengthMetres))))),
+      el("td", { class: "num" }, t.races), el("td", { class: "num" }, t.last ?? "–"))), { sort: true, key: "tracks" }) : el("p", { class: "muted" }, "No tracks found."));
+  };
+  find.addEventListener("input", draw);
+  draw();
+  show(el("h1", {}, "Tracks"), el("section", { class: "panel" }, el("div", { class: "form" }, find), body));
+}
+
+async function renderTrack(id) {
+  const data = await api("/track?id=" + id);
+  const several = data.layouts.length > 1;
+  let picked = data.picked ?? null;
+  const body = el("div", {});
+  const winsTable = (label, rows, cell) => el("section", { class: "panel" }, el("h2", {}, label),
+    rows.length ? table([{ label: "" }, { label: label === "Most wins: drivers" ? "Driver" : "Team" }, { label: "Wins", num: true }], rows.map(r => {
+      const place = rows.findIndex(x => x.wins === r.wins) + 1;
+      return el("tr", { class: posClass(place) }, el("td", { class: "pos" }, place), el("td", {}, cell(r)), el("td", { class: "num pts" }, r.wins));
+    })) : el("p", { class: "muted" }, "Nobody yet."));
+  const draw = () => {
+    const layout = data.layouts.find(l => l.id === picked);
+    const part = layout || data;
+    const nameOf = Object.fromEntries(data.layouts.map(l => [l.id, l.name]));
+    const rows = data.results.filter(r => !layout || r.layoutId === layout.id);
+    const tab = (label, value) => {
+      const b = el("button", { type: "button", "aria-selected": String(picked === value) }, label);
+      b.addEventListener("click", () => { picked = value; draw(); });
+      return b;
+    };
+    fill(body,
+      several ? el("div", { class: "tabs" }, tab("All layouts", null), data.layouts.map(l => tab(l.name, l.id))) : null,
+      el("section", { class: "panel" },
+        el("ul", { class: "list" }, (layout ? [layout] : data.layouts).map(l => el("li", {},
+          el("span", {}, several ? l.name + " " : null, trackTag(l.type), disciplineTag(l.discipline), " " + km(l.lengthMetres),
+            l.earlier.length ? el("span", { class: "muted" }, " · before: " + [...l.earlier].reverse().map(e => e.type.toLowerCase() + ", " + km(e.lengthMetres) + " (to " + e.to + ")").join("; ")) : null),
+          el("span", { class: "muted" }, l.races + (l.races === 1 ? " race" : " races") + (l.first ? " · " + (l.first === l.last ? l.first : l.first + "–" + l.last) : "")))))),
+      el("div", { class: "grid" }, winsTable("Most wins: drivers", part.drivers, driverChip), winsTable("Most wins: teams", part.teams, teamChip)),
+      el("section", { class: "panel" }, el("h2", {}, "Races", el("span", { class: "badge" }, part.races)),
+        rows.length ? table([{ label: "Season" }, { label: "Race" }, ...(several && !layout ? [{ label: "Layout" }] : []), { label: "Winner" }, { label: "Team" }, { label: "Pole" }, { label: "Laps", num: true }],
+          rows.map(r => el("tr", {}, el("td", {}, r.year, el("span", { class: "muted" }, " · week " + r.week)),
+            el("td", {}, r.raceName || r.series, r.raceName ? el("span", { class: "name" }, r.series) : null),
+            several && !layout ? el("td", { class: "muted" }, nameOf[r.layoutId]) : null,
+            el("td", {}, r.winners ? r.winners.flatMap((d, i) => [i ? " / " : null, driverChip(d)]) : "–"),
+            el("td", { class: "muted" }, r.team ? teamA(r.team.id, r.team.name) : "–"), el("td", {}, r.pole ? driverChip(r.pole) : "–"), el("td", { class: "num" }, r.laps))), { sort: true, limit: 50 })
+          : el("p", { class: "muted" }, "No races here yet.")));
+  };
+  draw();
+  show(el("h1", {}, flag(data.country), data.name),
+    data.earlierNames.length ? el("p", { class: "sub" }, "Formerly " + [...data.earlierNames].reverse().map(n => n.name + " (to " + n.to + ")").join(", ")) : null, body);
 }
 
 // "Formerly X (2027–2029)", or nothing for a name never changed
@@ -1331,7 +1539,7 @@ async function renderOrgs() {
   show(el("p", { class: "crumb" }, link("#/teams", "Teams")), el("h1", {}, "Organizations"),
     el("section", { class: "panel" }, table([{ label: "Organization" }, { label: "Style" }, { label: "Teams", num: true }, { label: "Balance", num: true }],
       orgs.filter(o => o.active).sort((a, b) => b.balance - a.balance).map(o => el("tr", {}, el("td", {}, orgA(o.id, o.name)), el("td", { class: "muted" }, o.style),
-        el("td", { class: "num" }, o.teams), el("td", { class: "num" }, money(o.balance)))))));
+        el("td", { class: "num" }, o.teams), el("td", { class: "num" }, money(o.balance)))), { sort: true, key: "orgs" })));
 }
 
 async function renderOrg(id) {
@@ -1342,7 +1550,7 @@ async function renderOrg(id) {
     el("h1", {}, o.name),
     formerly(o.formerNames),
     el("p", { class: "facts" }, fact("Management", o.style), fact("Founded", o.founded), o.active ? null : fact("Inactive since", o.inactiveSince)),
-    el("div", { class: "stats" }, stat("Balance", money(o.balance)), o.debtThreshold !== null ? stat("Cuts below", money(-o.debtThreshold)) : null,
+    el("div", { class: "stats" }, stat("Balance", money(o.balance)), o.debtThreshold != null ? stat("Cuts below", money(-o.debtThreshold)) : null,
       stat("Teams", o.teams.filter(t => t.active).length), stat("Academy", o.academy.length)),
     el("div", { class: "grid" },
       el("section", { class: "panel" }, el("h2", {}, "Teams"), el("div", { class: "cal" }, o.teams.map(t => el("div", { class: "cal-row" },
@@ -1350,7 +1558,8 @@ async function renderOrg(id) {
       el("section", { class: "panel" }, el("h2", {}, "Academy"), o.academy.length ? el("div", { class: "chips" }, o.academy.map(driverChip)) : el("p", { class: "muted" }, "Nobody at the moment."))),
     o.finances.length ? el("section", { class: "panel" }, el("h2", {}, "Balance"),
       lineChart({ labels: ["Start", ...o.finances.map(f => String(f.year))], series: [{ name: "Balance", values: [o.startingBalance, ...o.finances.map(f => f.closingBalance)] }],
-        format: moneyText, zero: true, reference: o.debtThreshold !== null ? { value: -o.debtThreshold, label: "Cuts below " + moneyText(-o.debtThreshold) } : null })) : null,
+        format: moneyText, zero: true, reference: o.debtThreshold != null ? { value: -o.debtThreshold, label: "Cuts below " + moneyText(-o.debtThreshold) } : null }),
+      o.cappedAfter ? el("p", { class: "muted" }, "The drop after " + o.cappedAfter + " isn't a loss: when running costs arrived in version 1.3, balances were capped once at three times the debt threshold.") : null) : null,
     el("section", { class: "panel" }, el("h2", {}, "Finances"),
       o.finances.length ? [...o.finances].reverse().map(f => el("div", { style: "margin-bottom:16px" },
         el("p", { class: "crumb" }, f.year + " · net ", money(f.net, true), " · closing balance ", money(f.closingBalance), f.subsidiesPaid ? " · academy subsidies paid " : "", f.subsidiesPaid ? money(-f.subsidiesPaid) : ""),
@@ -1361,10 +1570,63 @@ async function renderOrg(id) {
         : el("p", { class: "muted" }, "No seasons settled yet. Finances are settled at the start of each offseason.")));
 }
 
+// 1.4: runs of three titles or a team's ten race wins, current ones first
+function dynastyPanel(runs) {
+  const box = el("div", {});
+  let all = false;
+  const draw = () => {
+    const more = !all && runs.length > 10 ? el("button", { type: "button", class: "ghost" }, "Show all " + runs.length) : null;
+    if (more) more.addEventListener("click", () => { all = true; draw(); });
+    fill(box, runs.length ? table([{ label: "Who" }, { label: "Run" }, { label: "Series" }, { label: "Years" }], (all ? runs : runs.slice(0, 10)).map(r => el("tr", {},
+      el("td", {}, r.driver ? driverChip(r.driver) : teamChip(r.team)), el("td", {}, r.what),
+      el("td", { class: "muted" }, r.series), el("td", {}, r.from === r.to ? r.from : r.from + "–" + r.to, r.current ? el("span", { class: "tag purple" }, "Still going") : null))))
+      : el("p", { class: "muted" }, "None yet."), more);
+  };
+  draw();
+  return el("section", { class: "panel" }, el("h2", {}, "Dynasties"),
+    el("p", { class: "muted" }, "Three titles in a row in a series, or ten race wins in a row by a team."), box);
+}
+
+// 1.4: every year's new drivers, scored by their best careers
+async function renderClasses() {
+  const data = await api("/rookie-classes");
+  const rows = [...data.classes].sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.year - a.year);
+  const body = table([{ label: "Rank", number: true, up: true }, { label: "Class", number: true }, { label: "Best drivers", fixed: true }, { label: "Drivers", num: true }, { label: "Active", num: true }, { label: "At this age", num: true, up: true }, { label: "Score", num: true }],
+    rows.map(c => el("tr", { class: posClass(c.rank) },
+      el("td", { class: "pos" }, c.rank ?? "–"),
+      el("td", {}, link("#/class/" + c.year, c.startingField ? c.year + " starting field" : c.year)),
+      el("td", {}, c.best.length ? c.best.map(driverChip) : el("span", { class: "muted" }, "Nobody has scored yet")),
+      el("td", { class: "num" }, c.drivers), el("td", { class: "num" }, c.active),
+      el("td", { class: "num" }, c.sameAge ? ordinal(c.sameAge.rank) + " of " + c.sameAge.of : "–"),
+      el("td", { class: "num pts" }, c.score ?? "–"))), { sort: true, key: "classes" });
+  show(el("p", { class: "crumb" }, link("#/history", "History")), el("h1", {}, "Rookie classes"),
+    el("p", { class: "sub" }, "A class's score is the Hall of Fame points of its best " + data.counted + " drivers so far. Points come late in a career, so \"At this age\" compares a class with the older ones after the same number of seasons. The starting field isn't ranked."),
+    el("section", { class: "panel" }, body));
+}
+
+async function renderClass(year) {
+  const c = await api("/rookie-class?year=" + year);
+  const body = table([{ label: "" }, { label: "Driver" }, { label: "Career", fixed: true }, { label: "Starts", num: true }, { label: "Wins", num: true }, { label: "Podiums", num: true }, { label: "Titles", num: true }, { label: "HoF pts", num: true }],
+    c.roster.map((d, i) => el("tr", {}, el("td", { class: "pos" }, i + 1),
+      el("td", {}, driverChip(d), d.inducted ? el("span", { class: "tag purple" }, "Hall of Fame") : null),
+      el("td", { class: "muted" }, (d.retired ? c.year + "–" + d.retired : "Active") + " · " + (d.topTier ? "top tier" : d.starts ? "lower tiers" : "never raced") + " · started at " + d.debutAge),
+      el("td", { class: "num" }, d.starts), el("td", { class: "num" }, d.wins), el("td", { class: "num" }, d.podiums), el("td", { class: "num" }, d.titles || ""),
+      el("td", { class: "num pts" }, d.points))), { sort: true, limit: 50 });
+  show(
+    el("p", { class: "crumb" }, link("#/classes", "Rookie classes"), c.previous ? link("#/class/" + c.previous, " ← " + c.previous) : null, c.next ? link("#/class/" + c.next, " " + c.next + " →") : null),
+    el("h1", {}, c.startingField ? c.year + " starting field" : "Class of " + c.year),
+    c.startingField ? el("p", { class: "sub" }, "The drivers the career began with. They aren't a rookie class, so they have no score.") : null,
+    el("div", { class: "stats" }, c.startingField ? null : stat("Score", c.score), c.rank ? stat("All-time rank", ordinal(c.rank) + " of " + c.ranked) : null,
+      c.sameAge ? stat("After " + c.sameAge.seasons + (c.sameAge.seasons === 1 ? " season" : " seasons"), ordinal(c.sameAge.rank) + " of " + c.sameAge.of) : null,
+      stat("Drivers", c.drivers), stat("Raced", c.raced), stat("Top tier", c.topTier), stat("Winners", c.winners), stat("Champions", c.champions), stat("Hall of Fame", c.inducted), stat("Active", c.active)),
+    el("section", { class: "panel" }, el("h2", {}, "Drivers"), c.startingField ? null : el("p", { class: "muted" }, "The first " + c.counted + " make up the score."), body));
+}
+
 async function renderHistory() {
   const seasons = await api("/history");
-  show(el("h1", {}, "History"));
+  show(el("h1", {}, "History"), el("p", { class: "sub" }, link("#/classes", "Rookie classes"), " compares each year's new drivers."));
   if (!seasons.length) return show(el("p", { class: "sub" }, "No season has finished yet."));
+  show(dynastyPanel(await api("/dynasties")));
   const order = orderedSeries(state.pyramids, state.series).map(s => s.id);
   for (const season of seasons) {
     const champions = [...season.champions].sort((a, b) => order.indexOf(a.seriesId) - order.indexOf(b.seriesId));
@@ -1428,13 +1690,13 @@ async function renderTable(seriesId, year) {
     await pointsChart(seriesId, year).then(c => c ? el("section", { class: "panel" }, c) : null).catch(() => null),
     el("div", { class: "grid" },
       el("section", { class: "panel" }, el("h2", {}, "Drivers"), p ? el("p", { class: "muted" }, playoffNote(p)) : null,
-        table([{ label: "Pos" }, { label: "No." }, { label: "Driver" }, ...(p ? [{ label: "Playoffs" }] : []), { label: "Pts", num: true }],
+        table([{ label: "Pos", number: true, up: true }, { label: "No.", number: true, up: true }, { label: "Driver" }, ...(p ? [{ label: "Playoffs", fixed: true }] : []), { label: "Pts", num: true }],
         data.drivers.map(d => el("tr", { class: posClass(d.position) }, el("td", { class: "pos" }, d.position), el("td", {}, plate(d.number)),
           el("td", {}, flag(d.nationality), driverA(d.id, el("span", { class: "code" }, d.code), el("span", { class: "name" }, d.name))),
-          p ? el("td", {}, playoffCell(d)) : null, el("td", { class: "num pts" }, d.points))))),
-      el("section", { class: "panel" }, el("h2", {}, "Teams"), table([{ label: "Pos" }, { label: "Team" }, { label: "Pts", num: true }],
+          p ? el("td", {}, playoffCell(d)) : null, el("td", { class: "num pts" }, d.points))), { sort: true })),
+      el("section", { class: "panel" }, el("h2", {}, "Teams"), table([{ label: "Pos", number: true, up: true }, { label: "Team" }, { label: "Pts", num: true }],
         data.teams.map(t => el("tr", { class: posClass(t.position) }, el("td", { class: "pos" }, t.position), el("td", {}, flag(t.nationality), teamA(t.id, t.name)),
-          el("td", { class: "num pts" }, t.points)))))));
+          el("td", { class: "num pts" }, t.points))), { sort: true }))));
 }
 
 const newsItem = item => el("li", { class: "news" },
@@ -1452,6 +1714,39 @@ function latestPanel() {
   return panel;
 }
 
+// 1.4: one series before a season: champions, tips, moves, what's new and who to watch
+async function renderPreview(year, seriesId) {
+  const data = await api("/season-preview?" + [year ? "year=" + year : null, seriesId !== null ? "series=" + seriesId : null].filter(Boolean).join("&"));
+  if (!data.years.length) return show(el("h1", {}, "Season preview"), el("p", { class: "sub" }, "The first preview comes with the second season."));
+  const go = () => { location.hash = "#/preview/" + years.value + "/" + series.value; };
+  const years = el("select", { "aria-label": "Season" }, [...data.years].reverse().map(y => el("option", { value: y, selected: y === data.year }, y)));
+  const several = new Set(data.series.map(s => s.pyramid)).size > 1;
+  const series = el("select", { "aria-label": "Series" }, data.series.map(s => el("option", { value: s.id, selected: s.id === data.picked }, (several ? s.pyramid + " › " : "") + s.name)));
+  years.addEventListener("change", go);
+  series.addEventListener("change", go);
+  const moves = (title, rows, empty) => rows.length || empty ? el("section", { class: "panel" }, el("h2", {}, title, el("span", { class: "badge" }, rows.length)),
+    rows.length ? el("ul", { class: "list" }, rows.map(m => el("li", {}, el("span", {}, driverChip(m.driver), " ", teamChip(m.team)), el("span", { class: "muted" }, m.note)))) : el("p", { class: "muted" }, empty)) : null;
+  const trackList = list => list.flatMap((t, i) => [i ? ", " : null, flag(t.country), trackA(t.id, t.name)]);
+  const champions = data.champions;
+  const changes = [
+    data.newTeams.length ? el("li", {}, el("span", {}, "New teams"), el("span", { class: "chips" }, data.newTeams.map(teamChip))) : null,
+    data.goneTeams.length ? el("li", {}, el("span", {}, "Gone"), el("span", { class: "chips" }, data.goneTeams.map(teamChip))) : null,
+    data.newTracks.length ? el("li", {}, el("span", {}, "New on the calendar"), el("span", {}, trackList(data.newTracks))) : null,
+    data.goneTracks.length ? el("li", {}, el("span", {}, "Off the calendar"), el("span", {}, trackList(data.goneTracks))) : null].filter(Boolean);
+  show(el("p", { class: "crumb" }, link("#/news", "News")), el("h1", {}, data.year + " season preview"),
+    el("div", { class: "actions", style: "margin-bottom:16px" }, years, series),
+    el("div", { class: "grid" },
+      el("section", { class: "panel flag" }, el("h2", {}, "Defending champions"),
+        champions ? el("ul", { class: "list" }, champions.drivers.map(d => el("li", {}, driverChip(d), el("span", { class: "muted" }, d.note))),
+          el("li", {}, teamChip(champions.team), el("span", { class: "muted" }, "teams' champions")), champions.dynasties.map(d => el("li", {}, el("b", {}, d)))) : el("p", { class: "muted" }, "None: this is the series' first season.")),
+      el("section", { class: "panel" }, el("h2", {}, "Title contenders"), el("p", { class: "muted" }, "Tipped on last season's results alone, so surprises are likely."),
+        data.contenders.length ? el("ul", { class: "list" }, data.contenders.map(c => el("li", {}, el("span", {}, c.drivers.map(driverChip), " ", teamChip(c.team), c.won ? el("span", { class: "tag purple" }, "Won the title") : null), el("span", { class: "muted" }, c.why)))) : el("p", { class: "muted" }, "No results to go on."))),
+    el("section", { class: "panel" }, el("h2", {}, "What's new", el("span", { class: "badge" }, data.races + (data.races === 1 ? " race" : " races"))),
+      changes.length ? el("ul", { class: "list" }, changes) : el("p", { class: "muted" }, "The same teams and tracks as last season.")),
+    moves("Young drivers to watch", data.watch, "No young drivers new to this level."),
+    moves("Changed teams", data.switched, "Nobody."), moves("Arrived", data.arrived, "Nobody."), moves("Left", data.left, "Nobody."));
+}
+
 async function renderNews() {
   const data = await api("/news" + (view.newsYear ? "?year=" + view.newsYear : ""));
   const picker = el("select", { "aria-label": "Season" }, [...data.years].reverse().map(y => el("option", { value: y, selected: y === data.year }, y)));
@@ -1463,7 +1758,7 @@ async function renderNews() {
     if (!current || current.title !== title) { current = { title, items: [] }; groups.push(current); }
     current.items.push(item);
   }
-  show(el("h1", {}, data.year + " news"), el("div", { class: "actions", style: "margin-bottom:16px" }, picker),
+  show(el("h1", {}, data.year + " news"), el("div", { class: "actions", style: "margin-bottom:16px" }, picker, link("#/preview/" + data.year, "Season preview →")),
     groups.length ? groups.reverse().map(g => el("section", { class: "panel" + (g.title === "Champions" ? " flag" : "") }, el("h2", {}, g.title),
       el("ul", { class: "list" }, g.items.map(newsItem))))
       : el("p", { class: "sub" }, "Nothing has happened yet."));
@@ -1476,7 +1771,7 @@ async function renderFame() {
     list.map((r, i) => el("tr", { class: posClass(i + 1) }, el("td", { class: "pos" }, i + 1),
       el("td", {}, flag(r.nationality), driverA(r.id, el("span", { class: "code" }, r.code), el("span", { class: "name" }, r.name))),
       el("td", { class: "muted" }, r.career), el("td", { class: "num" }, r.titles), el("td", { class: "num" }, r.wins), el("td", { class: "num" }, r.podiums),
-      el("td", { class: "num" }, r.poles), el("td", { class: "num" }, r.inducted ?? ""), el("td", { class: "num pts" }, r.points))));
+      el("td", { class: "num" }, r.poles), el("td", { class: "num" }, r.inducted ?? ""), el("td", { class: "num pts" }, r.points))), { sort: true });
   show(el("h1", {}, "Hall of Fame"),
     el("p", { class: "sub" }, "Careers scored by achievement: a title 15, a win 3, a podium 1, a pole 0.5, a fastest lap 0.25, each weighted by the series' standing (the top tier of the top pyramid counts in full). Retired drivers with " + data.threshold + " or more are inducted."),
     el("section", { class: "panel flag" }, el("h2", {}, "Inductees"), data.inductees.length ? rows(data.inductees, true) : el("p", { class: "muted" }, "Nobody has been inducted yet.")),
@@ -1494,7 +1789,7 @@ async function renderRecords() {
       b.rows.length ? table([{ label: "" }, { label: drivers ? "Driver" : "Team" }, { label: b.label, num: true }],
         b.rows.map(r => el("tr", { class: posClass(r.place) }, el("td", { class: "pos" }, r.place),
           el("td", {}, flag(r.nationality), drivers ? driverA(r.id, el("span", { class: "code" }, r.code), el("span", { class: "name" }, r.name)) : teamA(r.id, r.name),
-            drivers && r.active ? el("span", { class: "tag road" }, "active") : null, r.detail ? el("span", { class: "muted" }, " · " + r.detail) : null),
+            drivers && r.active ? el("span", { class: "tag road" }, "active") : null, r.detail ? el("span", { class: "muted" }, " · ", r.trackId != null ? trackA(r.trackId, r.detail) : r.detail) : null),
           el("td", { class: "num pts" }, r.value))))
         : el("p", { class: "muted" }, "Nobody yet."));
     fill(body, 

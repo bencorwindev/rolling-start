@@ -445,7 +445,7 @@ public class GameServerTest {
 
         // Round summary and records
         JsonObject summary = get("/results?series=0&round=1").getAsJsonObject().getAsJsonObject("summary");
-        assertTrue(summary.has("winner") && summary.has("pole") && summary.has("fastestLap"));
+        assertTrue(summary.has("winner") && summary.has("pole"));   // no fastest lap when its holder finished outside the cutoff
         assertTrue(summary.get("firstWin").getAsBoolean());   // the first race of a new universe
         JsonObject records = get("/records").getAsJsonObject();
         JsonObject titles = records.getAsJsonArray("drivers").get(0).getAsJsonObject();
@@ -556,5 +556,56 @@ public class GameServerTest {
     @Test void quitStopsTheServer() throws Exception {
         post("/quit", "{}");
         assertTrue(quit.await(5, TimeUnit.SECONDS));
+    }
+
+    // 1.4: layouts are added, joined and separated at the additions pause, and a track's page
+    // covers all of them
+    @Test void trackLayoutsAndPages() throws Exception {
+        post("/new-quick", "{\"name\":\"Layouts\"}");
+        post("/finish-season", "{}");
+        JsonArray list = get("/track-list").getAsJsonArray();
+        JsonObject raced = null;
+        for(JsonElement t : list)
+            if(raced == null && t.getAsJsonObject().get("races").getAsInt() > 0)
+                raced = t.getAsJsonObject();
+        long id = raced.get("id").getAsLong();
+        int tracks = list.size(), races = raced.get("races").getAsInt();
+
+        post("/universe/track", "{\"name\":\"Other\",\"country\":\"" + raced.get("country").getAsString() + "\",\"type\":\"OVAL\",\"lengthMetres\":2000,\"discipline\":\"CAR\"}");
+        JsonObject universe = post("/universe/layout", "{\"trackId\":" + id + ",\"layoutName\":\"Short\",\"type\":\"ROAD\",\"lengthMetres\":2000,\"discipline\":\"CAR\"}");
+        JsonObject layout = null, other = null;
+        for(JsonElement t : universe.getAsJsonArray("tracks")){
+            if(t.getAsJsonObject().get("ownName").getAsString().equals("Other"))
+                other = t.getAsJsonObject();
+            if(t.getAsJsonObject().has("mainTrackId"))
+                layout = t.getAsJsonObject();
+        }
+        assertEquals(raced.get("name").getAsString() + " (Short)", layout.get("name").getAsString());
+        assertEquals(id, layout.get("mainTrackId").getAsLong());
+
+        // The raced track joins the other, taking its races along
+        assertEquals(400, call("/api/universe/join-track", "{\"trackId\":" + id + ",\"mainTrackId\":" + other.get("id") + ",\"layoutName\":\"Road\"}", server.token()).statusCode());   // has a layout itself
+        post("/universe/separate-layout", "{\"trackId\":" + layout.get("id") + "}");
+        post("/universe/join-track", "{\"trackId\":" + id + ",\"mainTrackId\":" + other.get("id") + ",\"layoutName\":\"Road\"}");
+        assertEquals(tracks + 2 - 1, get("/track-list").getAsJsonArray().size());
+        JsonObject page = get("/track?id=" + id).getAsJsonObject();
+        assertEquals("Other", page.get("name").getAsString());
+        assertEquals(id, page.get("picked").getAsLong());
+        assertEquals(races, page.get("races").getAsInt());
+        JsonArray layouts = page.getAsJsonArray("layouts");
+        assertEquals(2, layouts.size());
+        assertEquals(0, layouts.get(0).getAsJsonObject().get("races").getAsInt());
+        assertEquals(races, layouts.get(1).getAsJsonObject().get("races").getAsInt());
+        assertEquals("Road", layouts.get(1).getAsJsonObject().get("name").getAsString());
+        assertEquals(page.getAsJsonArray("drivers"), layouts.get(1).getAsJsonObject().getAsJsonArray("drivers"));
+        int wins = 0;
+        for(JsonElement t : page.getAsJsonArray("teams"))
+            wins += t.getAsJsonObject().get("wins").getAsInt();
+        assertEquals(page.getAsJsonArray("results").size(), wins);
+        assertTrue(page.getAsJsonArray("results").get(0).getAsJsonObject().has("winners"));
+
+        post("/universe/edit-track", "{\"trackId\":" + id + ",\"layoutName\":\"Grand Prix\"}");
+        assertEquals("Grand Prix", get("/track?id=" + id).getAsJsonObject().getAsJsonArray("layouts").get(1).getAsJsonObject().get("name").getAsString());
+        assertTrue(call("/api/track?id=999", null, server.token()).statusCode() >= 400);
     }
 }

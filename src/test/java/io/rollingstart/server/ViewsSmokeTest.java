@@ -74,6 +74,26 @@ public class ViewsSmokeTest {
             RecordViews.records(world, series.getId());
         BrowseViews.hallOfFame(world);
         BrowseViews.history(world);
+        DynastyViews.dynasties(world);
+        for(io.rollingstart.Season season : world.seasons())
+            for(long seriesId : season.getCalendars().keySet()){
+                if(season.getYear() == world.getFirstYear())
+                    continue;
+                Map<String, Object> preview = PreviewViews.preview(world, season.getYear(), seriesId);
+                assertEquals(season.getYear(), preview.get("year"));
+                assertEquals(seriesId, preview.get("picked"));
+                assertTrue(((List<?>) preview.get("contenders")).size() <= 3);
+                assertFalse(preview.toString().toLowerCase().contains("rating"));
+            }
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> classes = (List<Map<String, Object>>) RookieViews.classes(world).get("classes");
+        assertEquals(world.drivers().size(), classes.stream().mapToInt(c -> (int) c.get("drivers")).sum());   // everyone is in one class
+        assertEquals(true, classes.get(classes.size() - 1).get("startingField"));
+        for(Map<String, Object> c : classes){
+            Map<String, Object> page = RookieViews.rookieClass(world, (int) c.get("year"));
+            assertEquals(c.get("score"), page.get("score"));
+            assertEquals(c.get("drivers"), ((List<?>) page.get("roster")).size());
+        }
         for(Driver d : world.drivers())
             BrowseViews.driver(world, d.getId());
         for(Team t : world.teams())

@@ -265,7 +265,14 @@ final class BrowseViews {
         view.put("academy", world.academyMembers(organizationId, year).stream().map(d -> driverLink(world, d)).toList());
 
         List<Map<String, Object>> finances = new ArrayList<>();
+        Long previous = null;   // the last closing balance
+        Integer cappedAfter = null;
+        int previousYear = 0;
         for(OrganizationFinances record : world.financesOf(organizationId)){
+            if(previous != null && record.closingBalance() - record.net() < previous)
+                cappedAfter = previousYear;   // money gone between two seasons: only the 1.3 conversion's cap does that
+            previous = record.closingBalance();
+            previousYear = record.season();
             Map<String, Object> season = new LinkedHashMap<>();
             season.put("year", record.season());
             List<Map<String, Object>> lines = new ArrayList<>();
@@ -288,6 +295,9 @@ final class BrowseViews {
             season.put("closingBalance", record.closingBalance());
             finances.add(season);
         }
+        if(previous != null && org.getBalance() < previous)
+            cappedAfter = previousYear;
+        view.put("cappedAfter", cappedAfter);
         view.put("finances", finances);
         view.put("startingBalance", startingBalance(world, organizationId));
         return view;

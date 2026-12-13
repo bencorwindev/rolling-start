@@ -17,6 +17,7 @@ import io.rollingstart.SeriesStandings;
 import io.rollingstart.Team;
 import io.rollingstart.TeamStatus;
 import io.rollingstart.World;
+import io.rollingstart.engine.Dynasties;
 import io.rollingstart.engine.HallOfFame;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -72,6 +73,7 @@ final class NewsViews {
                 if(season.get().getCalendars().containsKey(series.getId())){
                     rounds(world, season.get(), series, items);
                     playoffs(world, season.get(), series, items);
+                    winRuns(world, season.get(), series, items);
                 }
             midSeasonMoves(world, year, items);
             if(season.get().isClosed())
@@ -162,7 +164,8 @@ final class NewsViews {
             if(t.getStatus() == TeamStatus.FOLDED && t.getFoldedSeason() == closed){
                 boolean orgGone = !world.organization(t.getOrganizationId()).isActive();
                 String owner = world.organization(t.getOrganizationId()).getName(closed);
-                String line = t.isShutDown() ? (orgGone ? " is shut down as " + owner + " closes" : " is shut down by " + owner)
+                String line = orgGone && owner.equals(t.getName(closed)) ? (t.isShutDown() ? " shuts down" : " folds")   // 1.4: not "X folds as X closes"
+                    : t.isShutDown() ? (orgGone ? " is shut down as " + owner + " closes" : " is shut down by " + owner)
                     : (orgGone ? " folds as " + owner + " closes" : " is cut by " + owner + " to save money");
                 add(items, "preseason", 0, 5, t.getName(closed) + line)
                     .teams.add(BrowseViews.teamLink(world, t.getId(), closed));
@@ -281,6 +284,48 @@ final class NewsViews {
                 }
             }
         }
+    }
+
+    // 1.4: a team's tenth win in a row, every fifth after it, and the race that ends the run
+    private static void winRuns(World world, Season season, Series series, List<Item> items){
+        int year = season.getYear();
+        for(Dynasties.WinRun run : Dynasties.winRuns(world, series)){
+            for(int n = Dynasties.WINS; n <= run.length(); n += 5){
+                RaceResult r = run.wins().get(n - 1);
+                if(r.getSeason() == year)
+                    add(items, "round", r.getRound(), 5, world.team(run.team()).getName(year) + (n == Dynasties.WINS ? " have a dynasty: " : " make it ") + n + " race wins in a row in the " + series.getName(year))
+                        .teams.add(BrowseViews.teamLink(world, run.team(), year));
+            }
+            if(run.endedBy() != null && run.endedBy().getSeason() == year){
+                Item over = add(items, "round", run.endedBy().getRound(), 5, possessive(world.team(run.team()).getName(year)) + " run of " + run.length() + " wins in a row in the " + series.getName(year) + " is over");
+                over.teams.add(BrowseViews.teamLink(world, run.team(), year));
+                run.endedBy().winner().filter(w -> w.status().isClassified()).ifPresent(w -> link(over, world, w));
+            }
+        }
+    }
+
+    // 1.4: three titles in a row, each one after, and the season it ends
+    private static int titleRuns(World world, int year, Series series, List<Item> items, int order){
+        for(Dynasties.TitleRun run : Dynasties.titleRuns(world, series)){
+            String who = run.team() ? world.team(run.holder()).getName(year) : world.driver(run.holder()).getName();
+            String kind = run.team() ? " teams' titles" : " titles";
+            String line;
+            int count = year - run.from() + 1;
+            if(year <= run.to() && count == Dynasties.TITLES)
+                line = who + (run.team() ? " have" : " has") + " a dynasty: " + count + " " + series.getName(year) + kind + " in a row";
+            else if(year <= run.to() && count > Dynasties.TITLES)
+                line = who + (run.team() ? " make" : " makes") + " it " + count + " " + series.getName(year) + kind + " in a row";
+            else if(run.endedIn() == year)
+                line = possessive(who) + " run of " + run.length() + " " + series.getName(year) + kind + " in a row is over";
+            else
+                continue;
+            Item item = add(items, "champions", 0, order++, line);
+            if(run.team())
+                item.teams.add(BrowseViews.teamLink(world, run.holder(), year));
+            else
+                item.drivers.add(BrowseViews.driverLink(world, run.holder()));
+        }
+        return order;
     }
 
     // The regular season's end, each round's eliminations and the final's line-up
@@ -412,6 +457,7 @@ final class NewsViews {
                 add(items, "champions", 0, order++, d.getName() + " wins " + which + " " + series.getName(year) + " title").drivers.add(BrowseViews.driverLink(world, d.getId()));
             Team t = world.team(table.get().teamChampion());
             add(items, "champions", 0, order++, t.getName(year) + " take the " + series.getName(year) + " teams' title").teams.add(BrowseViews.teamLink(world, t.getId(), year));
+            order = titleRuns(world, year, series, items, order);
         }
     }
 
@@ -440,6 +486,10 @@ final class NewsViews {
             return who + record;
         return who + record + ", last with " + world.team(lastEntry.teamId()).getName(lastRace.getSeason())
             + " in the " + world.series(lastRace.getSeriesId()).getName(lastRace.getSeason());
+    }
+
+    private static String possessive(String name){
+        return name + (name.endsWith("s") ? "'" : "'s");
     }
 
     static String ordinal(int n){

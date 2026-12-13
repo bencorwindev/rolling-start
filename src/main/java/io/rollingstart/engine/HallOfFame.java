@@ -13,6 +13,8 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 
 // Hall of fame points from public results only (see HallOfFameRules). Worked out
 // on demand, never stored.
@@ -23,8 +25,16 @@ public final class HallOfFame {
 
     // Points for every driver who has any
     public static Map<Long, Double> points(World world){
-        HallOfFameRules rules = world.getRules().hallOfFame();
         Map<Long, Double> points = new HashMap<>();
+        pointsBySeason(world).forEach((driver, seasons) ->
+            points.put(driver, Math.round(seasons.values().stream().mapToDouble(p -> p).sum() * 100.0) / 100.0));
+        return points;
+    }
+
+    // 1.4: the same points by the season they were earned in (unrounded), for rookie classes
+    public static Map<Long, NavigableMap<Integer, Double>> pointsBySeason(World world){
+        HallOfFameRules rules = world.getRules().hallOfFame();
+        Map<Long, NavigableMap<Integer, Double>> points = new HashMap<>();
         for(RaceResult result : world.raceResults()){
             double weight = weight(world, result.getSeriesId());
             for(RaceEntry e : result.getEntries()){
@@ -39,15 +49,15 @@ public final class HallOfFame {
                 if(e.fastestLap())
                     earned += rules.fastestLap();
                 if(earned > 0)
-                    points.merge(e.driverId(), earned * weight, Double::sum);
+                    points.computeIfAbsent(e.driverId(), k -> new TreeMap<>()).merge(result.getSeason(), earned * weight, Double::sum);
             }
         }
         for(Season season : world.seasons())
             if(season.isClosed())
                 for(long seriesId : season.getCalendars().keySet())
                     season.finalStandings(seriesId).ifPresent(table ->
-                        table.driverChampions().forEach(champion -> points.merge(champion, rules.championship() * weight(world, seriesId), Double::sum)));
-        points.replaceAll((driver, total) -> Math.round(total * 100.0) / 100.0);
+                        table.driverChampions().forEach(champion -> points.computeIfAbsent(champion, k -> new TreeMap<>())
+                            .merge(season.getYear(), rules.championship() * weight(world, seriesId), Double::sum)));
         return points;
     }
 

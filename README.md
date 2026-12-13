@@ -40,7 +40,9 @@ anywhere.
 - **Money that matters.** Organizations have management styles, budgets, prize
   money, sponsors and debt; you can see every line of their finances.
 - **History.** Standings, race results, driver and team pages, news, a record book,
-  rivalries, teammate head-to-heads, a Hall of Fame and charts.
+  rivalries, teammate head-to-heads, a Hall of Fame and charts. Season previews tip the
+  title contenders, tracks have their own pages and layouts, rookie classes are ranked
+  against each other, and dynasties are followed while they last.
 
 ## A look around
 
@@ -75,7 +77,7 @@ Download `rolling-start-<version>.jar` from this repository's **Releases** page.
 Open a terminal in the folder where you saved the jar and run:
 
 ```
-java -jar rolling-start-1.3.1.jar
+java -jar rolling-start-1.4.0.jar
 ```
 
 (Use the version number of the file you downloaded.)

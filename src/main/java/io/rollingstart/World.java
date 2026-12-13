@@ -575,6 +575,8 @@ public class World {
     // 1.3: renaming a track, in setup, at the additions pause or at the calendars pause;
     // past races keep the name they ran under
     public void renameTrack(long trackId, String newName){
+        if(track(trackId).isLayout())
+            throw new IllegalArgumentException(track(trackId).getName() + " takes its name from its track; rename the track or the layout");
         if(phase() == Phase.OFFSEASON && offseasonStep() == 5)
             track(trackId).rename(newName, lastSeasonOfOldName());
         else{
@@ -587,7 +589,88 @@ public class World {
     // additions pause); past races keep the layout they ran on
     public void changeTrack(long trackId, Nationality country, TrackType trackType, int lengthMetres){
         requireSetupOrStep(4, "Changing a track");
-        track(trackId).changeLayout(new Track.Layout(country, trackType, lengthMetres), lastSeasonOfOldName());
+        Track track = track(trackId);
+        if(track.isLayout() && country != track.getCountry())
+            throw new IllegalArgumentException(track.getName() + " is in the same country as " + track.getMain().getName() + "; change it there");
+        track.changeLayout(new Track.Layout(country, trackType, lengthMetres), lastSeasonOfOldName());
+        for(Track layout : layoutsOf(trackId))
+            if(layout != track && layout.getCountry() != country && !track.isLayout())   // 1.4: a track's layouts are all in its country
+                layout.changeLayout(new Track.Layout(country, layout.getTrackType(), layout.getLengthMetres()), lastSeasonOfOldName());
+    }
+
+    // ---------------------------------------------------------------- track layouts (1.4)
+
+    // A main track's layouts, itself first; for a layout, those of its main track
+    public List<Track> layoutsOf(long trackId){
+        Track main = track(trackId).getMain();
+        List<Track> layouts = new ArrayList<>(List.of(main));
+        for(Track t : tracks.values())
+            if(t.isLayout() && t.getMain() == main)
+                layouts.add(t);
+        return List.copyOf(layouts);
+    }
+
+    // A new layout of a track, in setup or at the additions pause like a new track
+    public Track addLayout(long mainTrackId, String layoutName, TrackType trackType, int lengthMetres, Discipline discipline){
+        requireSetupOrStep(4, "Adding a layout");
+        Track main = requireMainTrack(mainTrackId);
+        requireFreeLayoutName(main, layoutName, null);
+        Track layout = addTrack(main.getName() + " " + layoutName.strip(), main.getCountry(), trackType, lengthMetres, discipline);
+        layout.joinTo(main, layoutName);
+        return layout;
+    }
+
+    // Makes a separate track a layout of another. Its races, calendars and earlier layouts
+    // stay with it; separateLayout undoes it.
+    public void joinTrack(long trackId, long mainTrackId, String layoutName){
+        requireSetupOrStep(4, "Joining tracks");
+        Track track = track(trackId);
+        Track main = requireMainTrack(mainTrackId);
+        if(track == main)
+            throw new IllegalArgumentException("A track can't be a layout of itself");
+        if(track.isLayout())
+            throw new IllegalArgumentException(track.getName() + " is already a layout");
+        if(layoutsOf(trackId).size() > 1)
+            throw new IllegalArgumentException(track.getName() + " has layouts of its own; make them separate tracks first");
+        if(track.getCountry() != main.getCountry())
+            throw new IllegalArgumentException(track.getName() + " and " + main.getName() + " are in different countries");
+        requireFreeLayoutName(main, layoutName, null);
+        track.joinTo(main, layoutName);
+    }
+
+    // A layout becomes a track of its own again, under its own name
+    public void separateLayout(long trackId){
+        requireSetupOrStep(4, "Separating a layout");
+        Track track = track(trackId);
+        if(!track.isLayout())
+            throw new IllegalArgumentException(track.getName() + " isn't a layout of another track");
+        track.joinTo(null, null);
+    }
+
+    // A layout's name, wherever it's shown (past races too); null clears a main track's own.
+    // Allowed whenever a track can be renamed.
+    public void renameLayout(long trackId, String layoutName){
+        if(!(phase() == Phase.OFFSEASON && offseasonStep() == 5))
+            requireSetupOrStep(4, "Renaming a layout");
+        Track track = track(trackId);
+        if(layoutName != null && !layoutName.isBlank())
+            requireFreeLayoutName(track.getMain(), layoutName, track);
+        track.nameLayout(layoutName);
+    }
+
+    private Track requireMainTrack(long trackId){
+        Track main = track(trackId);
+        if(main.isLayout())
+            throw new IllegalArgumentException(main.getName() + " is itself a layout of " + main.getMain().getName());
+        return main;
+    }
+
+    private void requireFreeLayoutName(Track main, String layoutName, Track except){
+        if(layoutName == null || layoutName.isBlank())
+            throw new IllegalArgumentException("A layout needs a name");
+        for(Track t : layoutsOf(main.getId()))
+            if(t != except && t.getLayoutName().filter(n -> n.equalsIgnoreCase(layoutName.strip())).isPresent())
+                throw new IllegalArgumentException(main.getName() + " already has a layout called " + layoutName.strip());
     }
 
     // 1.3: a track that has never been on a calendar (played, current or upcoming) can be removed
@@ -596,6 +679,8 @@ public class World {
         Track track = track(trackId);
         if(trackUsed(trackId))
             throw new IllegalArgumentException(track.getName() + " has been on a calendar, so it can't be removed");
+        if(layoutsOf(trackId).size() > 1 && !track.isLayout())
+            throw new IllegalArgumentException(track.getName() + " has other layouts; remove them or make them separate tracks first");
         tracks.remove(trackId);
     }
 
@@ -3096,9 +3181,9 @@ public class World {
             s.getHostSeriesId().orElse(null), s.getClassName().orElse(null), s.getPaceOffset(), s.getDriversPerCar(), s.getSpecShare().orElse(null),
             s.getDiscipline() == Discipline.CAR ? null : s.getDiscipline())).toList();
         List<WorldSave.TrackSave> trackSaves = tracks.values().stream().map(t -> new WorldSave.TrackSave(
-            t.getId(), t.getName(), t.getCountry(), t.getTrackType(), t.getLengthMetres(),
+            t.getId(), t.getOwnName(), t.getCountry(), t.getTrackType(), t.getLengthMetres(),
             t.getEarlierNames().isEmpty() ? null : t.getEarlierNames(), t.getEarlierLayouts().isEmpty() ? null : t.getEarlierLayouts(),
-            t.getDiscipline() == Discipline.CAR ? null : t.getDiscipline())).toList();
+            t.getDiscipline() == Discipline.CAR ? null : t.getDiscipline(), t.isLayout() ? t.getMain().getId() : null, t.getLayoutName().orElse(null))).toList();
         List<WorldSave.OrganizationSave> organizationSaves = organizations.values().stream().map(o -> new WorldSave.OrganizationSave(
             o.getId(), o.getName(), o.getStatus(), o.getFoundedSeason(), o.getInactiveSeason(), o.getManagementStyle(), o.getBalance(), o.getLastStyleChangeSeason(), o.getEarlierNames())).toList();
         List<WorldSave.TeamSave> teamSaves = teams.values().stream().map(t -> new WorldSave.TeamSave(
@@ -3269,6 +3354,14 @@ public class World {
             loaded.restoreHistory(t.earlierNames(), t.earlierLayouts());
             loaded.changeDiscipline(t.discipline());
             tracks.put(t.id(), loaded);
+        }
+        for(WorldSave.TrackSave t : save.tracks()){   // 1.4: layouts, once every track is there (a main track may come after)
+            if(t.mainTrackId() == null)
+                track(t.id()).nameLayout(t.layoutName());
+            else if(t.mainTrackId() == t.id() || save.tracks().stream().anyMatch(m -> m.id() == t.mainTrackId() && m.mainTrackId() != null))
+                throw new IllegalArgumentException("Saved track " + t.id() + " must be a layout of a main track");
+            else
+                track(t.id()).joinTo(track(t.mainTrackId()), t.layoutName());
         }
         for(WorldSave.OrganizationSave o : save.organizations()){
             checkSavedId(o.id(), organizations.size(), "organization");

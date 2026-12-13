@@ -344,6 +344,7 @@ final class RecordViews {
             row.put("place", place);
             row.put("value", b.wins());
             row.put("detail", world.track(b.track()).getName());
+            row.put("trackId", b.track());   // 1.4: a layout, if the track has several
             row.put("active", world.driver(b.driver()).getStatus() != io.rollingstart.DriverStatus.RETIRED);
             rows.add(row);
         }
