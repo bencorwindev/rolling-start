@@ -13,6 +13,7 @@ import io.rollingstart.SeatContract;
 import io.rollingstart.Season;
 import io.rollingstart.Series;
 import io.rollingstart.SeriesStandings;
+import io.rollingstart.StaffArea;
 import io.rollingstart.Team;
 import io.rollingstart.TeamStatus;
 import io.rollingstart.World;
@@ -63,6 +64,8 @@ public final class ContractEngine {
                 world.exitAcademy(place.getId(), AcademyExitReason.NO_SEAT);
             else{
                 int streak = world.consecutiveUnderperformances(driverId);
+                if(world.playerRuns(StaffArea.ACADEMY, place.getOrganizationId()))
+                    continue;   // 2.0: the owner lets them go themselves
                 boolean dropped = streak >= career.academyDropCertainAfter()
                     || (streak >= career.academyDropChanceAfter() && rules.academyDropChance() > 0 && dice.chance(rules.academyDropChance()));
                 if(dropped)
@@ -72,6 +75,7 @@ public final class ContractEngine {
 
         for(SeatContract contract : List.copyOf(world.seatContracts()))
             if(coversNextSeason(contract, upcoming) && contract.hasReleaseClause() && world.underperformed(contract.getDriverId(), closed)
+                    && !world.playerRuns(StaffArea.CONTRACTS, world.team(contract.getTeamId()).getOrganizationId())
                     && rules.releaseClauseUseChance() > 0 && dice.chance(rules.releaseClauseUseChance()))
                 world.terminateContract(contract.getId(), ContractEndReason.RELEASE_CLAUSE);
     }
@@ -88,12 +92,17 @@ public final class ContractEngine {
         int upcoming = closed + 1;
         ContractRules rules = world.getRules().contracts();
         List<SeatContract> signed = new ArrayList<>();
+        java.util.Set<Long> replaced = new OfferEngine(dice).moveWithin(world);   // 2.0: their own drivers first
         for(SeatContract expiring : List.copyOf(world.seatContracts())){
             if(expiring.isTerminated() || expiring.getEndSeason() != closed)
                 continue;
             Driver driver = world.driver(expiring.getDriverId());
             Team team = world.team(expiring.getTeamId());
             ContractType type = expiring.getType();
+            if(world.playerRuns(StaffArea.CONTRACTS, team.getOrganizationId()) || (type == ContractType.RACE && replaced.contains(driver.getId())))
+                continue;
+            if(world.offerRefusal(driver.getId()).filter(io.rollingstart.OfferRefusal::offseason).isPresent())
+                continue;   // 2.0: turned an offer down a moment ago
             if(type == ContractType.ENDURANCE)
                 continue;   // endurance seats are signed afresh in the secondary market each year
             if(driver.getStatus() == DriverStatus.RETIRED || team.getStatus() != TeamStatus.ACTIVE)
@@ -171,7 +180,7 @@ public final class ContractEngine {
 
     // The driver's ask if the organization can spend it, keeping the minimum for its other open seats; never below the minimum
     private static long reSignOffer(World world, long driverId, Team team){
-        long ask = FinanceEngine.salaryAsk(world, driverId, team.getId());
+        long ask = FinanceEngine.bid(world, driverId, team.getId());
         long minimum = world.minimumSalary(team.getId());
         int openSeats = 0;
         for(Team t : world.activeTeamsOf(team.getOrganizationId()))

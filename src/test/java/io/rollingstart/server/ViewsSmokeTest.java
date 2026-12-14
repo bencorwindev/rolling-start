@@ -195,4 +195,132 @@ public class ViewsSmokeTest {
         assertTrue(headlines.stream().noneMatch(h -> h.contains("clinches the " + premier.getName())));
         assertTrue(world.careerStats(table.driverChampion()).championships() >= 1);
     }
+
+    // 2.0: powertrains on the team, organization and news pages, and a series going electric
+    @Test void powertrains() throws Exception {
+        Game game = game();
+        game.quickStart("Powertrains");
+        World world = game.requireWorld();
+        io.rollingstart.Series premier = world.allSeries().iterator().next();
+        io.rollingstart.Powertrain made = world.activePowertrainsIn(premier.getId()).stream().filter(p -> !p.isIndependent()).findFirst().orElseThrow();
+        long maker = made.getOrganizationId().get();
+        long works = world.activeTeamsIn(premier.getId()).stream().filter(t -> t.getOrganizationId() == maker).findFirst().orElseThrow().getId();
+        assertTrue(BrowseViews.team(world, works).get("powertrain").toString().contains("own=true"));
+        assertTrue(BrowseViews.organization(world, maker).get("powertrains").toString().contains(premier.getName()));
+        assertTrue(PowertrainViews.news(world, world.getFirstYear()).isEmpty());
+        game.finishSeason();
+        world.changeElectric(premier.getId(), true);
+        game.finishAdditions();
+        OffseasonRunner runner = game.runner();
+        for(PlannedTeam planned : world.pendingNewTeams())
+            runner.nameTeam(world, planned, TeamDetails.withNewOrganization("Newcomer " + world.teams().size(), Nationality.ITA, "Owner " + world.organizations().size()));
+        if(world.newTeamsPlanned())
+            game.advance();
+        runner.confirmCalendars(world, OffseasonRunner.suggestedCalendars(world));
+        int year = world.currentSeason().get().getYear();
+        assertTrue(world.activePowertrainsIn(premier.getId()).stream().allMatch(io.rollingstart.Powertrain::isElectric));
+        assertTrue(NewsViews.news(world, year).get("items").toString().contains("The " + premier.getName() + " goes electric"));
+        game.finishSeason();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> seasons = (List<Map<String, Object>>) BrowseViews.team(world, works).get("seasons");
+        assertTrue(seasons.get(0).get("powertrain").toString().contains("electric=false"));
+        assertTrue(seasons.get(1).get("powertrain").toString().contains("electric=true"));
+    }
+
+    // 2.0: pit stops and race engineers on the results, team, driver and engineer pages
+    @Test void pitStopsAndEngineers() throws Exception {
+        Game game = game();
+        game.quickStart("Engineers");
+        World world = game.requireWorld();
+        io.rollingstart.Series premier = world.allSeries().iterator().next();
+        for(int season = 0; season < 4; season++){
+            game.finishSeason();
+            if(season == 0)
+                new io.rollingstart.engine.TyreEngine(game.dice(), game.names()).supply(world, premier.getId());
+            game.finishAdditions();
+            OffseasonRunner runner = game.runner();
+            for(PlannedTeam planned : world.pendingNewTeams())
+                runner.nameTeam(world, planned, TeamDetails.withNewOrganization("Newcomer " + world.teams().size(), Nationality.ITA, "Owner " + world.organizations().size()));
+            if(world.newTeamsPlanned())
+                game.advance();
+            runner.confirmCalendars(world, OffseasonRunner.suggestedCalendars(world));
+        }
+        int year = world.getFirstYear() + 1;
+        io.rollingstart.RaceResult race = world.resultsFor(year, premier.getId()).get(0);
+        io.rollingstart.TyreSupply tyres = world.season(year).tyresFor(premier.getId()).get();
+        for(io.rollingstart.RaceEntry e : race.getEntries()){
+            assertEquals(e.stints().size(), EngineerViews.stints(e, tyres).size());
+            assertTrue(EngineerViews.inRace(world, race, e).isPresent());
+        }
+        int stories = 0;   // weather and safety cars
+        for(io.rollingstart.RaceResult r : world.raceResults()){
+            Map<String, Object> view = ConditionViews.view(world, r);
+            assertEquals(r.getConditions().cautions().size(), ((List<?>) view.get("cautions")).size());
+            Map<String, Object> told = StoryViews.race(world, r.getId());
+            List<?> moments = (List<?>) told.get("moments");
+            assertTrue(moments.size() >= 2);   // at least who led first and who won
+            assertEquals(r.carLeads().size(), ((List<?>) told.get("cars")).size());
+            assertTrue(((List<?>) told.get("leads")).size() > 0);
+            io.rollingstart.RaceEntry first = r.getEntries().get(0);
+            stories += ConditionViews.story(world, r, first, "Track", "Series").isPresent() ? 1 : 0;
+        }
+        assertTrue(stories > 0);
+        assertTrue(world.raceResults().stream().anyMatch(r -> !r.getConditions().isPlain()));
+        assertEquals(null, EngineerViews.stints(world.resultsFor(world.getFirstYear(), premier.getId()).get(0).getEntries().get(0), null));
+        long races = 0, wins = 0;
+        for(io.rollingstart.Engineer e : world.engineers().all()){
+            @SuppressWarnings("unchecked")
+            Map<String, Integer> stats = (Map<String, Integer>) EngineerViews.engineer(world, e.getId(), BrowseViews.currentYear(world)).get("stats");
+            races += stats.get("races");
+            wins += stats.get("wins");
+        }
+        assertEquals(world.raceResults().stream().mapToLong(r -> r.carLeads().size()).sum(), races);   // every car had one
+        assertEquals(world.raceResults().stream().filter(r -> r.getEntries().get(0).status().isClassified()).count(), wins);
+        Team team = world.activeTeamsIn(premier.getId()).get(0);
+        assertEquals(2, ((List<?>) BrowseViews.team(world, team.getId()).get("engineers")).size());
+        long driver = world.raceDriversOf(team.getId(), BrowseViews.currentYear(world), 1).get(0);
+        assertTrue(BrowseViews.driver(world, driver).get("engineer") != null);
+        assertTrue(EngineerViews.news(world, year).stream().allMatch(x -> NewsViews.news(world, year).get("items").toString().contains(x.headline())));
+    }
+
+    // 2.0: every organization's owner, what they won, and the news when one changes
+    @Test void owners() throws Exception {
+        Game game = game();
+        game.quickStart("Owners");
+        World world = game.requireWorld();
+        for(int season = 0; season < 12; season++){
+            game.finishSeason();
+            game.finishAdditions();
+            for(PlannedTeam planned : world.pendingNewTeams())
+                game.runner().nameTeam(world, planned, TeamDetails.withNewOrganization("Newcomer " + world.teams().size(), Nationality.ITA, "Owner " + world.organizations().size()));
+            if(world.newTeamsPlanned())
+                game.advance();
+            game.runner().confirmCalendars(world, OffseasonRunner.suggestedCalendars(world));
+        }
+        int titles = 0, driverTitles = 0, wins = 0;
+        for(Map<String, Object> row : OwnerViews.owners(world)){
+            titles += (int) row.get("teamTitles");
+            driverTitles += (int) row.get("driverTitles");
+            wins += (int) row.get("wins");
+            assertEquals(row.get("name"), OwnerViews.owner(world, (long) row.get("id")).get("name"));
+        }
+        assertEquals(12 * 3, titles);   // three series, always owned
+        assertEquals(world.seasons().stream().filter(s -> s.isClosed()).flatMap(s -> world.allSeries().stream().map(x -> s.finalStandings(x.getId()).get())).mapToInt(t -> t.driverChampions().size()).sum(), driverTitles);
+        assertEquals(world.raceResults().stream().filter(r -> r.winner().filter(w -> w.status().isClassified()).isPresent()).count(), wins);
+        for(io.rollingstart.Organization o : world.organizations()){
+            Map<String, Object> view = BrowseViews.organization(world, o.getId());
+            assertEquals(null, view.get("cappedAfter"));   // an owner's money isn't the old cap
+            assertTrue(!((List<?>) view.get("owners")).isEmpty());
+            assertEquals(o.isActive(), view.get("owner") != null);
+        }
+        int stories = 0;
+        for(int year : NewsViews.years(world)){
+            String items = NewsViews.news(world, year).get("items").toString();
+            for(OwnerViews.Story s : OwnerViews.news(world, year)){
+                assertTrue(items.contains(s.headline()));
+                stories++;
+            }
+        }
+        assertTrue(stories > 0);
+    }
 }

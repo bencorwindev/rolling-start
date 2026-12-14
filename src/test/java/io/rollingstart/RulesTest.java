@@ -182,36 +182,43 @@ public class RulesTest {
     class Economy{
         EconomyRules rules = EconomyRules.defaults();
 
-        @Test void debtThresholdDoublesPerTierUp(){
-            // Pyramid with 4 tiers
-            assertEquals(500_000, rules.debtThreshold(4, 4));
-            assertEquals(1_000_000, rules.debtThreshold(3, 4));
-            assertEquals(2_000_000, rules.debtThreshold(2, 4));
-            assertEquals(4_000_000, rules.debtThreshold(1, 4));
+        // 2.0: prestige, tier and spec decide a series' size, not the tiers below it
+        @Test void seriesSizes(){
+            assertEquals(8_000_000, rules.seriesSize(1, 1, false));
+            assertEquals(6_400_000, rules.seriesSize(1, 1, true));
+            assertEquals(2_800_000, rules.seriesSize(1, 2, false));
+            assertEquals(980_000, rules.seriesSize(1, 3, false));
+            assertEquals(490_000, rules.seriesSize(1, 4, false));
+            assertEquals(1_000_000, rules.seriesSize(0.25, 1, false));   // 0.25 ^ 1.5 = 1/8
+            assertEquals(EconomyRules.SMALLEST, rules.seriesSize(0.01, 9, true));
+            assertThrows(IllegalArgumentException.class, () -> rules.seriesSize(1, 0, false));
         }
-        @Test void singleTierPyramid(){
-            assertEquals(500_000, rules.debtThreshold(1, 1));
+        @Test void seriesIncome(){
+            assertEquals(850_000, rules.tierIncome(500_000, 1, 2));
+            assertEquals(1_000_000, rules.tierIncome(500_000, 1, 4));
+            assertEquals(1_000_000, rules.tierIncome(500_000, 1, 10));   // like the running costs
+            assertEquals(575_000, rules.tierIncome(500_000, 2, 2));      // lower series earn less
+            assertEquals(575_000, rules.tierIncome(500_000, 4, 2));
         }
-        @Test void debtThresholdBounds(){
-            assertThrows(IllegalArgumentException.class, () -> rules.debtThreshold(0, 4));
-            assertThrows(IllegalArgumentException.class, () -> rules.debtThreshold(5, 4));
-            assertThrows(ArithmeticException.class, () -> rules.debtThreshold(1, 70));
-        }
-        @Test void tierIncome(){
-            assertEquals(800_000, rules.tierIncome(500_000));
+        @Test void roomForPay(){
+            // $850k + $750k, with 5 + 10 + 5% sponsorship, less $575k to run two cars
+            assertEquals(1_345_000, rules.payRoom(500_000, 1, 2, 1, 10));
+            assertTrue(rules.payRoom(500_000, 1, 2, 5.5, 10) < 1_345_000);
+            assertTrue(rules.payRoom(500_000, 2, 10, 20, 20) >= 0);
         }
         @Test void prizeMoneyLadder(){
-            assertEquals(750_000, rules.prizeMoney(500_000, 1));
-            assertEquals(687_500, rules.prizeMoney(500_000, 2));
-            assertEquals(62_500, rules.prizeMoney(500_000, 12));
-            assertEquals(0, rules.prizeMoney(500_000, 13));
-            assertEquals(0, rules.prizeMoney(500_000, 40));
-            assertThrows(IllegalArgumentException.class, () -> rules.prizeMoney(500_000, 0));
+            assertEquals(750_000, rules.prizeMoney(500_000, 1, 10));
+            assertEquals(687_500, rules.prizeMoney(500_000, 2, 10));
+            assertEquals(187_500, rules.prizeMoney(500_000, 10, 10));
+            assertEquals(187_500, rules.prizeMoney(500_000, 26, 26));   // the steps shrink in bigger grids
+            assertEquals(750_000, rules.prizeMoney(500_000, 1, 26));
+            assertTrue(rules.prizeMoney(500_000, 13, 26) > rules.prizeMoney(500_000, 14, 26));
+            assertThrows(IllegalArgumentException.class, () -> rules.prizeMoney(500_000, 0, 10));
         }
         @Test void minimumSalary(){
-            assertEquals(200_000, rules.minimumSalary(500_000, 2));
-            assertEquals(133_333, rules.minimumSalary(500_000, 3));
-            assertEquals(400_000, rules.minimumSalary(500_000, 1));
+            assertEquals(125_000, rules.minimumSalary(500_000, 2));
+            assertEquals(83_333, rules.minimumSalary(500_000, 3));
+            assertEquals(250_000, rules.minimumSalary(500_000, 1));
             assertThrows(IllegalArgumentException.class, () -> rules.minimumSalary(500_000, 0));
         }
         @Test void minimumReserveSalary(){
@@ -219,10 +226,10 @@ public class RulesTest {
             assertEquals(66_667, rules.minimumReserveSalary(133_333));
         }
         @Test void invalid(){
-            assertThrows(IllegalArgumentException.class, () -> new EconomyRules(0, 2, 1.5, 0.125, 0.05, 0.05, 0.1, 0.1, 0.8, 0.5, 0.5, 0.25, 4));
-            assertThrows(IllegalArgumentException.class, () -> new EconomyRules(500_000, -1, 1.5, 0.125, 0.05, 0.05, 0.1, 0.1, 0.8, 0.5, 0.5, 0.25, 4));
-            assertThrows(IllegalArgumentException.class, () -> new EconomyRules(500_000, 2, 1.5, 0.125, 1.05, 0.05, 0.1, 0.1, 0.8, 0.5, 0.5, 0.25, 4));
-            assertThrows(IllegalArgumentException.class, () -> new EconomyRules(500_000, Double.NaN, 1.5, 0.125, 0.05, 0.05, 0.1, 0.1, 0.8, 0.5, 0.5, 0.25, 4));
+            assertThrows(IllegalArgumentException.class, () -> new EconomyRules(0, 1.5, 0.35, 0.5, 0.8, 0.15, 0.7, 2, 1.5, 0.125, 0.05, 0.05, 0.1, 0.1, 0.8, 0.5, 0.5, 0.25, 4));
+            assertThrows(IllegalArgumentException.class, () -> new EconomyRules(500_000, 1.5, 0.35, 0.5, 0.8, 0.15, 0.7, -1, 1.5, 0.125, 0.05, 0.05, 0.1, 0.1, 0.8, 0.5, 0.5, 0.25, 4));
+            assertThrows(IllegalArgumentException.class, () -> new EconomyRules(500_000, 1.5, 0.35, 0.5, 0.8, 0.15, 0.7, 2, 1.5, 0.125, 1.05, 0.05, 0.1, 0.1, 0.8, 0.5, 0.5, 0.25, 4));
+            assertThrows(IllegalArgumentException.class, () -> new EconomyRules(500_000, 1.5, 0.35, 0.5, 0.8, 0.15, 0.7, Double.NaN, 1.5, 0.125, 0.05, 0.05, 0.1, 0.1, 0.8, 0.5, 0.5, 0.25, 4));
         }
     }
 

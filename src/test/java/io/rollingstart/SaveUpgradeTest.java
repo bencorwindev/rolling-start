@@ -178,8 +178,10 @@ public class SaveUpgradeTest {
         JsonObject economy = root.getAsJsonObject("rules").getAsJsonObject("economy");
         economy.addProperty("tierIncomeMultiplier", 2.0);
         economy.addProperty("runningCostBase", 0.5);
+        economy.remove("topSeriesSize");   // before 2.0
+        economy.addProperty("lowestTierDebtThreshold", 500_000);
         World loaded = new JsonWorldStore().load(write(root.deepCopy(), "Nine"));
-        assertEquals(1.6, loaded.getRules().economy().tierIncomeMultiplier());
+        assertEquals(1.7, loaded.getRules().economy().tierIncomeMultiplier());   // 1.6 in 1.3, 1.7 in 2.0
         assertEquals(0.65, loaded.getRules().economy().runningCostBase());
         economy.addProperty("tierIncomeMultiplier", 2.5);   // someone's own value stays
         assertEquals(2.5, new JsonWorldStore().load(write(root, "Custom")).getRules().economy().tierIncomeMultiplier());
@@ -321,5 +323,37 @@ public class SaveUpgradeTest {
         game.saves().flush();   // 1.3.1: the autosave is written in the background
         JsonObject root = JsonParser.parseString(new String(JsonWorldStore.gunzip(Files.readAllBytes(dir.resolve("Old.rollingstart"))), StandardCharsets.UTF_8)).getAsJsonObject();
         assertEquals(WorldSave.FORMAT, root.get("format").getAsInt());
+    }
+
+    // 2.0: money by prestige. The top series of the first pyramid keeps its size; what others earned, owe and pay moves with theirs
+    @Test void moneyMovesWithItsSeries() throws Exception {
+        TestWorld w = new TestWorld();
+        Series second = w.world.addSeries("Second", w.pyramid.getID(), 2, 2, 3, 5, w.simple.getId(), TestWorld.TEST_LENGTH);
+        Organization lower = w.world.addOrganization("Lower", ManagementStyle.NEUTRAL, 1_000_000);
+        Organization both = w.world.addOrganization("Both", ManagementStyle.NEUTRAL, 3_000_000);
+        Team low = w.world.addStartingTeam("Low", second.getId(), lower.getId(), Nationality.GBR, 1.0, TestWorld.NEUTRAL);
+        w.world.addStartingTeam("Both 1", w.formula.getId(), both.getId(), Nationality.GBR, 1.0, TestWorld.NEUTRAL);
+        w.world.addStartingTeam("Both 2", second.getId(), both.getId(), Nationality.GBR, 1.0, TestWorld.NEUTRAL);
+        w.signRace(w.d(0), w.t(0), 1);
+        w.signRace(w.d(1), low.getId(), 1);
+        JsonObject root = JsonParser.parseString(new Gson().toJson(w.world.toSave())).getAsJsonObject();
+        JsonObject economy = root.getAsJsonObject("rules").getAsJsonObject("economy");
+        economy.remove("topSeriesSize");
+        economy.addProperty("lowestTierDebtThreshold", 500_000);   // so Formula was $1M and Second $500k
+        long salary = w.world.raceContractOf(w.d(1), TestWorld.YEAR, 1).get().salaryFor(TestWorld.YEAR), top = w.world.raceContractOf(w.d(0), TestWorld.YEAR, 1).get().salaryFor(TestWorld.YEAR);
+        World loaded = new JsonWorldStore().load(write(root, "Prestige"));
+        assertEquals(1_000_000, loaded.seriesSize(w.formula.getId()));
+        assertEquals(350_000, loaded.seriesSize(second.getId()));
+        assertEquals(700_000, loaded.organization(lower.getId()).getBalance());    // x 0.7
+        assertEquals(2_700_000, loaded.organization(both.getId()).getBalance());   // x 1.35 / 1.5
+        assertEquals(w.orgs.get(0).getBalance(), loaded.organization(w.o(0)).getBalance());
+        assertEquals(top, loaded.raceContractOf(w.d(0), TestWorld.YEAR, 1).get().salaryFor(TestWorld.YEAR));
+        assertEquals(Math.round(salary * 0.7), loaded.raceContractOf(w.d(1), TestWorld.YEAR, 1).get().salaryFor(TestWorld.YEAR));
+        // once only
+        java.nio.file.Path again = root(loaded);
+        assertEquals(700_000, new JsonWorldStore().load(again).organization(lower.getId()).getBalance());
+    }
+    private java.nio.file.Path root(World world) throws Exception {
+        return write(JsonParser.parseString(new Gson().toJson(world.toSave())).getAsJsonObject(), "Again");
     }
 }

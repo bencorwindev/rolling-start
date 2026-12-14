@@ -21,7 +21,7 @@ final class RaceEntryRows implements TypeAdapterFactory {
     // The row's order; never reorder, only append
     static final List<String> COLUMNS = List.of("driverId", "teamId", "driverRating", "driverTrackAdjustment", "teamRating", "teamTrackAdjustment",
         "qualifyingRoll", "qualifyingScore", "gridPosition", "raceRoll", "gridBonusPercent", "raceScore", "lapsCompleted", "raceTimeMillis", "status",
-        "position", "points", "pole", "fastestLap", "stageRolls", "stagePositions", "stagePoints", "car");
+        "position", "points", "pole", "fastestLap", "stageRolls", "stagePositions", "stagePoints", "car", "stints", "restartRolls");
 
     @Override
     @SuppressWarnings("unchecked")
@@ -60,6 +60,10 @@ final class RaceEntryRows implements TypeAdapterFactory {
                 ints(out, e.stagePositions());
                 out.value(e.stagePoints());
                 out.value(e.car());
+                if(e.stints() != null || e.restartRolls() != null)   // races without pit stops or restarts end at the car
+                    ints(out, e.stints());
+                if(e.restartRolls() != null)
+                    ints(out, e.restartRolls());
                 out.endArray();
             }
 
@@ -76,7 +80,7 @@ final class RaceEntryRows implements TypeAdapterFactory {
                 WorldSave.RaceEntrySave e = new WorldSave.RaceEntrySave(r.longValue(), r.longValue(), r.doubleValue(), r.doubleValue(), r.doubleValue(), r.doubleValue(),
                     r.intValue(), r.doubleValue(), r.boxedInt(), r.boxedInt(), r.boxedDouble(), r.boxedDouble(),
                     r.boxedInt(), r.boxedLong(), r.status(), r.boxedInt(), r.intValue(), r.flag(), r.flag(),
-                    r.ints(), r.ints(), r.intValue(), r.intValue());
+                    r.ints(), r.ints(), r.intValue(), r.intValue(), r.ints(), r.ints());
                 while(in.hasNext())
                     in.skipValue();   // columns from a newer game would be refused earlier, by the format number
                 in.endArray();

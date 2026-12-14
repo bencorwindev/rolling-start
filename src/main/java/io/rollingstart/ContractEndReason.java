@@ -9,6 +9,7 @@ public enum ContractEndReason {
     PROMOTED("Promoted"),
     RETIRED("Retired"),
     TEAM_FOLDED("Team folded"),
+    EXTENDED("New contract"),      // 2.0: their organization signed them again before it ran out
     SEAT_REMOVED("Seat removed");   // the series cut its cars per team
 
     private final String displayName;

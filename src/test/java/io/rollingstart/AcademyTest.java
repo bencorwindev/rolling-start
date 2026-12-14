@@ -95,7 +95,7 @@ public class AcademyTest {
         private final FixedDiceRoller middle = new FixedDiceRoller().fractions(0.5, 0.5, 0.5, 0.5);   // no random effect
 
         @Test void tierOneAcademiesAppealMore(){
-            TestWorld w = new TestWorld();
+            TestWorld w = new TestWorld(neutralOffers(3));
             Series junior = w.addJunior();
             Organization small = w.world.addOrganization("Small", ManagementStyle.NEUTRAL, 10_000_000);
             w.world.addStartingTeam("Junior 3", junior.getId(), small.getId(), Nationality.GBR, 1.0, TestWorld.NEUTRAL);
@@ -114,8 +114,25 @@ public class AcademyTest {
             assertEquals(0.75, engine.appeal(w.world, w.orgs.get(0), kid, YEAR), 1e-9);
             assertEquals(1.0, engine.appeal(w.world, w.orgs.get(1), kid, YEAR), 1e-9);
         }
-        @Test void driversFavourTheirOwnTeamsOrganization(){
+        // 2.0: home, the academy's record and room for them
+        @Test void prestigeIsntEverything(){
             TestWorld w = new TestWorld();
+            Driver home = w.world.addDriver("Home", 2008, Nationality.GBR, Gender.MALE, 1.0, TestWorld.NEUTRAL, false);
+            Driver away = w.world.addDriver("Away", 2008, Nationality.ITA, Gender.MALE, 1.0, TestWorld.NEUTRAL, false);
+            AcademyEngine engine = new AcademyEngine(middle);
+            assertEquals(1.2 + 0.3, engine.appeal(w.world, w.orgs.get(0), away, YEAR), 1e-9);          // two seats, nobody to share them with
+            assertEquals(1.2 + 0.3 + 0.15, engine.appeal(w.world, w.orgs.get(0), home, YEAR), 1e-9);
+            w.world.addAcademyContract(home.getId(), w.o(0));
+            assertEquals(1.2 + 0.3 * 2 / 3, engine.appeal(w.world, w.orgs.get(0), away, YEAR), 1e-9);
+        }
+        @Test void firstChoicesFeelWanted(){
+            AcademyRules rules = AcademyRules.defaults();
+            assertEquals(0.5, rules.pickBonus(0), 1e-9);
+            assertEquals(0.1, rules.pickBonus(4), 1e-9);
+            assertEquals(0, rules.pickBonus(5), 1e-9);
+        }
+        @Test void driversFavourTheirOwnTeamsOrganization(){
+            TestWorld w = new TestWorld(neutralOffers(3));
             Driver kid = w.world.addDriver("Kid", 2008, Nationality.GBR, Gender.MALE, 1.0, TestWorld.NEUTRAL, false);
             w.signRace(kid.getId(), w.t(1), 1);
             AcademyEngine engine = new AcademyEngine(middle);

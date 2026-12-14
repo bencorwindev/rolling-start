@@ -81,6 +81,23 @@ public class Track {
         return discipline;
     }
 
+    // 2.0: the chance of rain on a race day: its country's, unless one was set. Layouts share it.
+    private Double rainChance;
+
+    void changeRainChance(Double chance){
+        if(chance != null && !(chance >= 0 && chance <= 1))
+            throw new IllegalArgumentException("The chance of rain must be from 0 to 100%");
+        rainChance = chance;
+    }
+
+    public double getRainChance(){
+        Track at = getMain();
+        return at.rainChance == null ? Climate.rainChance(at.getCountry()) : at.rainChance;
+    }
+    Double ownRainChance(){
+        return rainChance;
+    }
+
     // 1.4: null main makes it a separate track. World checks who may join whom.
     void joinTo(Track mainTrack, String newLayoutName){
         if(mainTrack != null && (newLayoutName == null || newLayoutName.isBlank()))

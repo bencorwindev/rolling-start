@@ -87,8 +87,8 @@ public class ProgressionTest {
             assertThrows(IllegalArgumentException.class, () -> new RetirementRules(List.of(new AgeBand(30, 0.1), new AgeBand(20, 0.2)), 0.05, 0.5, 0.5, 45));
             assertThrows(IllegalArgumentException.class, () -> new RetirementRules(List.of(new AgeBand(0, 1.5)), 0.05, 0.5, 0.5, 45));
             ProgressionRules d = ProgressionRules.defaults();
-            assertThrows(IllegalArgumentException.class, () -> new ProgressionRules(d.driverAgeBands(), 0.5, 2, 0.02, 0.01, 0.01, 0.05, 0.1, 1.5, 0.25, 0.15, 0.25, d.specialtyWeights()));
-            assertThrows(IllegalArgumentException.class, () -> new ProgressionRules(d.driverAgeBands(), 1.5, 2, 0.02, 0.01, 0.01, 0.05, 0.1, 1.5, 0.25, 0.15, 0.25, List.of(0, 1, 1, 1)));
+            assertThrows(IllegalArgumentException.class, () -> new ProgressionRules(d.driverAgeBands(), 0.5, 2, 0.02, 0.01, 0.01, 0.05, 0.1, 1.5, 0.25, 0.15, d.specialtyWeights()));
+            assertThrows(IllegalArgumentException.class, () -> new ProgressionRules(d.driverAgeBands(), 1.5, 2, 0.02, 0.01, 0.01, 0.05, 0.1, 1.5, 0.25, 0.15, List.of(0, 1, 1, 1)));
         }
     }
 
@@ -121,10 +121,10 @@ public class ProgressionTest {
             TestWorld w = new TestWorld();
             w.signFullGrid();
             afterSeason(w, 0, 1, 2, 3, 4, 5);
-            FixedDiceRoller dice = new FixedDiceRoller().fractions(halves(12));
+            FixedDiceRoller dice = new FixedDiceRoller().fractions(halves(18));
             w.toStep(2);
             new ProgressionEngine(dice).progress(w.world);
-            assertTrue(dice.isUsedUp());                 // six drivers, then a rating and a reroll chance per team
+            assertTrue(dice.isUsedUp());                 // six drivers, then three car parts and a pit crew per team
             assertEquals(1.52, w.drivers.get(0).getRating());   // age 26: +0.02
             assertEquals(1.02, w.drivers.get(5).getRating());
         }
@@ -133,7 +133,7 @@ public class ProgressionTest {
             w.signFullGrid();
             afterSeason(w, 0, 1, 2, 3, 4, 5);
             w.toStep(2);
-            new ProgressionEngine(new FixedDiceRoller().fractions(halves(12))).progress(w.world);
+            new ProgressionEngine(new FixedDiceRoller().fractions(halves(18))).progress(w.world);
             assertEquals(1.5, w.teams.get(0).getRating());
             assertEquals(1.41, w.teams.get(1).getRating());     // 1.4 + 0.10 x 0.1 (1.3.1: 10% a season, was 25%)
             assertEquals(1.32, w.teams.get(2).getRating());
@@ -143,7 +143,7 @@ public class ProgressionTest {
             w.signFullGrid();
             afterSeason(w, 5, 4, 3, 2, 1, 0);
             w.toStep(2);
-            new ProgressionEngine(new FixedDiceRoller().fractions(halves(12))).progress(w.world);
+            new ProgressionEngine(new FixedDiceRoller().fractions(halves(18))).progress(w.world);
             assertEquals(1.47, w.drivers.get(0).getRating());   // expected 1st, finished 6th: -0.05 (capped)
             assertEquals(1.31, w.drivers.get(2).getRating());   // expected 3rd, finished 4th: -0.01
             assertEquals(1.07, w.drivers.get(5).getRating());   // expected 6th, won: +0.05
@@ -158,20 +158,27 @@ public class ProgressionTest {
             w.signFullGrid();
             afterSeason(w, 0, 1, 2, 3, 4, 5);
             w.toStep(2);
-            new ProgressionEngine(new FixedDiceRoller().fractions(halves(14))).progress(w.world);
+            new ProgressionEngine(new FixedDiceRoller().fractions(halves(20))).progress(w.world);
             assertEquals(1.13, youngster.getRating());   // age 18: +0.10, academy +0.02, reserve +0.01
             assertEquals(1.09, prodigy.getRating());     // age 26 as a prodigy: 0.06 x 1.5
         }
-        @Test void rerolledSpecialties(){
+        // 2.0: aerodynamics, chassis and reliability each drift; the rating and track strengths follow
+        @Test void carPartsDrift(){
             TestWorld w = new TestWorld();
             w.signFullGrid();
             afterSeason(w, 0, 1, 2, 3, 4, 5);
-            double[] fractions = halves(12);
-            fractions[7] = 0.1;   // team 0's reroll chance succeeds
-            FixedDiceRoller dice = new FixedDiceRoller().fractions(fractions).rolls(5, 13);
+            double[] fractions = halves(18);
+            fractions[6] = 1.0 - 1e-12;   // team 0's aerodynamics gain the most they can
             w.toStep(2);
+            FixedDiceRoller dice = new FixedDiceRoller().fractions(fractions);
             new ProgressionEngine(dice).progress(w.world);
-            assertEquals(new TrackAdjustments(0.1, -0.2), w.teams.get(0).getTrackAdjustments());
+            assertTrue(dice.isUsedUp());
+            double range = CarRules.defaults().partRange(0.20);
+            Team team = w.teams.get(0);
+            assertEquals(1.5 + range, team.getCarParts().aerodynamics(), 0.001);
+            assertEquals(1.5, team.getCarParts().chassis());
+            assertEquals(1.5 + 0.35 * range, team.getRating(), 0.006);
+            assertEquals(0.25 * range, team.getTrackAdjustments().getAdjustment(TrackType.OVAL), 0.006);
             assertEquals(TestWorld.NEUTRAL, w.teams.get(1).getTrackAdjustments());
         }
         @Test void onlyInTheOffseason(){

@@ -25,12 +25,20 @@ public class RaceResult {
     private final int totalLaps;
     private final List<Integer> stageEndLaps;   // the lap each stage before the finish ends on; empty without stages
     private final List<RaceEntry> entries;
+    private final RaceConditions conditions;   // 2.0
 
     RaceResult(long id, int season, int round, long seriesId, long trackId, long scoringSystemId, int totalLaps, List<RaceEntry> entries){
         this(id, season, round, seriesId, trackId, scoringSystemId, totalLaps, List.of(), entries);
     }
 
     RaceResult(long id, int season, int round, long seriesId, long trackId, long scoringSystemId, int totalLaps, List<Integer> stageEndLaps, List<RaceEntry> entries){
+        this(id, season, round, seriesId, trackId, scoringSystemId, totalLaps, stageEndLaps, entries, RaceConditions.CLEAR);
+    }
+
+    RaceResult(long id, int season, int round, long seriesId, long trackId, long scoringSystemId, int totalLaps, List<Integer> stageEndLaps, List<RaceEntry> entries, RaceConditions conditions){
+        this.conditions = conditions == null ? RaceConditions.CLEAR : conditions;
+        if(!this.conditions.fits(totalLaps))
+            throw new IllegalArgumentException("The weather and safety cars must fall within the race");
         this.id = id;
         this.season = season;
         if(round < 1)
@@ -67,6 +75,11 @@ public class RaceResult {
         for(RaceEntry entry : this.entries)
             if(entry.status() != FinishStatus.DNQ && entry.stageRolls().size() != this.stageEndLaps.size())
                 throw new IllegalArgumentException("Every starter needs a result for each of the " + this.stageEndLaps.size() + " stages");
+    }
+
+    // The weather, safety cars and red flags (2.0)
+    public RaceConditions getConditions(){
+        return conditions;
     }
 
     public List<Integer> getStageEndLaps(){
@@ -125,7 +138,7 @@ public class RaceResult {
             && a.raceRoll().equals(b.raceRoll()) && a.gridBonusPercent().equals(b.gridBonusPercent()) && a.raceScore().equals(b.raceScore())
             && a.lapsCompleted().equals(b.lapsCompleted()) && a.raceTimeMillis().equals(b.raceTimeMillis()) && a.status() == b.status()
             && a.position().equals(b.position()) && a.points() == b.points() && a.pole() == b.pole() && a.fastestLap() == b.fastestLap()
-            && a.stageRolls().equals(b.stageRolls()) && a.stagePositions().equals(b.stagePositions()) && a.stagePoints() == b.stagePoints();
+            && a.stageRolls().equals(b.stageRolls()) && a.stagePositions().equals(b.stagePositions()) && a.stagePoints() == b.stagePoints() && a.stints().equals(b.stints()) && a.restartRolls().equals(b.restartRolls());
     }
 
     // One entry per car (the first of each crew), in listing order
@@ -191,6 +204,12 @@ public class RaceResult {
             int laps = entry.lapsCompleted().getAsInt();
             if(laps > totalLaps)
                 throw new IllegalArgumentException("No driver can complete more than " + totalLaps + " laps");
+            if(!entry.stints().isEmpty()){
+                int covered = entry.stints().stream().mapToInt(Stint::laps).sum();
+                boolean whole = entry.status() == FinishStatus.FINISHED || entry.status() == FinishStatus.DSQ;
+                if(covered != (whole ? totalLaps : laps))
+                    throw new IllegalArgumentException("Driver " + entry.driverId() + "'s stints must cover the laps of their race");
+            }
             boolean dnf = entry.status() == FinishStatus.DNF_CLASSIFIED || entry.status() == FinishStatus.DNF_NOT_CLASSIFIED;
             if(dnf && laps >= totalLaps)
                 throw new IllegalArgumentException("A DNF cannot complete the full race distance");

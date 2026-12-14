@@ -94,11 +94,17 @@ final class TestWorld {
             keepRules = false;
         }
     }
-    private static boolean keepRules;
+    static boolean keepRules;
 
     // 1.3.1: test worlds score races the classic way (roll × rating, roll base 0, gap factor 0.05), so the
     // hand-built finishing orders below can put any driver anywhere; the default roll base
     // is tested on its own (RaceSimulatorTest, PaceOverLuckTest)
+    // 2.0: and their top series is $500k in size, with the minimum pay of $200k a seat used below
+    static EconomyRules classicMoney(EconomyRules e){
+        return new EconomyRules(500_000, e.prestigePower(), e.secondTierShare(), e.lowerTierShare(), e.specSize(), e.incomePerExtraCar(), e.lowerSeriesCut(), 1.6, e.championPrizeMultiplier(), e.prizeStepPerPlace(),
+            e.guaranteedSponsorship(), e.payDriverSponsorship(), e.maxResultsSponsorship(), e.maxRandomSponsorship(), 0.8, e.reserveSalaryMinShare(), e.runningCostBase(), e.runningCostPerCar(), e.runningCostMaxCars());
+    }
+
     static Rules classicRolls(Rules rules){
         RaceRules r = rules.race();
         TimingRules t = rules.timing();   // and the classic gaps that go with it
@@ -107,7 +113,7 @@ final class TestWorld {
             t.kartSpeedFactor(), t.motorbikeSpeedFactor());
         return new Rules(new RaceRules(r.dieSides(), r.dnqMaxRoll(), r.gridBonusMaxPercent(), r.raceRolls(), r.dnfReferenceKm(), r.maxDnfRolls(), 0),
             classicTiming, rules.injuries(), rules.progression(), rules.retirement(), rules.generation(), rules.contracts(), rules.finance(), rules.universe(),
-            rules.career(), rules.market(), rules.economy(), rules.academy(), rules.midSeason(), rules.carNumbers(), rules.hallOfFame());
+            rules.career(), rules.market(), classicMoney(rules.economy()), rules.academy(), rules.midSeason(), rules.carNumbers(), rules.hallOfFame(), rules.car(), rules.pit(), rules.engineers(), rules.events().off(), rules.owners(), rules.offers());
     }
 
     private TestWorld(Rules rules, boolean teamOneInOrganizationZero, boolean sharedCars, double... driverRatings){

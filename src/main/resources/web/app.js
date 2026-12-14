@@ -101,8 +101,20 @@ const link = (href, ...children) => el("a", { class: "link", href }, ...children
 const driverA = (id, ...children) => id === null || id === undefined ? el("span", {}, ...children) : link("#/driver/" + id, ...children);
 const teamA = (id, ...children) => id === null || id === undefined ? el("span", {}, ...children) : link("#/team/" + id, ...children);
 const trackA = (id, ...children) => link("#/track/" + id, ...children);   // 1.4: a layout's ID opens its track with that layout picked
+const raceA = (id, ...children) => link("#/race/" + id, ...children);   // 2.0: a race's story
+const engineerA = e => link("#/engineer/" + e.id, e.name);   // 2.0
+const engineerChip = e => el("span", { class: "chip" }, flag(e.nationality), engineerA(e));
+const ownerA = o => link("#/owner/" + o.id, o.name);   // 2.0
+const ownerChip = o => el("span", { class: "chip" }, flag(o.nationality), ownerA(o));
+// 2.0, Organization mode: a scouting grade, 1 to 20: half a red star to five, then half a gold star to five
+const starText = grade => { const gold = grade > 10, count = (gold ? grade - 10 : grade) / 2; return count + (gold ? " gold" : " red") + (count === 1 ? " star" : " stars"); };
+function stars(grade) {
+  const gold = grade > 10, count = (gold ? grade - 10 : grade) / 2, text = starText(grade);
+  return el("span", { class: "stars " + (gold ? "gold" : "red"), role: "img", "aria-label": text, title: text, "data-sort": grade }, "★★★★★", el("span", { style: "width:" + count * 20 + "%" }, "★★★★★"));
+}
 const orgA = (id, ...children) => link("#/org/" + id, ...children);
 const driverChip = d => el("span", { class: "chip" }, flag(d.nationality), driverA(d.id, el("span", { class: "code" }, d.code), el("span", { class: "name" }, d.name)));
+const starChip = d => d.stars ? el("span", {}, driverChip(d), " ", stars(d.stars.now)) : driverChip(d);
 const teamChip = t => el("span", { class: "chip" }, flag(t.nationality), teamA(t.id, t.name));
 function money(amount, signed = false) {
   const abs = Math.abs(amount);
@@ -184,33 +196,59 @@ function route() {
   return { page: parts[0] || "", id: parts[1] === undefined ? null : Number(parts[1]), extra: parts[2] === undefined ? null : Number(parts[2]) };
 }
 
+// One drawing at a time: pages load as they draw, so two at once would both end up on screen.
+// Asking again while one is under way draws once more when it's done.
+let drawing = null, drawAgain = false;
 function render() {
+  if (drawing) {
+    drawAgain = true;
+    return drawing;
+  }
+  drawAgain = false;
+  const now = drawing = (async () => draw())();
+  const done = () => {
+    drawing = null;
+    if (drawAgain) render();
+  };
+  now.then(done, done);
+  return now;
+}
+
+function draw() {
   fill(app);
   const nav = document.getElementById("mainnav");
   const browsing = state.open && state.pause !== "SETUP";
   nav.hidden = !browsing;
+  document.getElementById("mine").hidden = !state.player;
   document.getElementById("menu").hidden = !state.open;
   document.getElementById("save-as").hidden = !state.open;
   const { page, id, extra } = route();
   for (const a of nav.querySelectorAll("a")) {
     const target = a.getAttribute("href").replace(/^#\/?/, "");
-    const current = target === "" ? page === "" : page.startsWith(target.replace(/s$/, "")) || (target === "teams" && page === "org") || (target === "news" && page === "preview") || (target === "history" && (page === "table" || page === "classes" || page === "class"));
+    const current = target === "" ? page === "" : page.startsWith(target.replace(/s$/, "")) || (target === "teams" && (page === "org" || page === "engineer" || page === "owner" || page === "owners")) || (target === "news" && page === "preview") || (target === "history" && (page === "table" || page === "classes" || page === "class"));
     if (current) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   if (!state.open) return renderMenu();
   if (browsing && page) {
     const pages = { news: renderNews, fame: renderFame, records: renderRecords, drivers: renderDrivers, driver: () => renderDriver(id), teams: renderTeams, team: () => renderTeam(id),
-      tracks: renderTracks, track: () => renderTrack(id), org: () => renderOrg(id), orgs: renderOrgs, preview: () => renderPreview(id, extra), classes: renderClasses, class: () => renderClass(id), history: renderHistory, table: () => renderTable(id, extra) };
+      tracks: renderTracks, track: () => renderTrack(id), org: () => renderOrg(id), race: () => renderRace(id), engineer: () => renderEngineer(id), mine: renderMine, owners: renderOwners, owner: () => renderOwner(id), family: () => renderFamily(id), orgs: renderOrgs, preview: () => renderPreview(id, extra), classes: renderClasses, class: () => renderClass(id), history: renderHistory, table: () => renderTable(id, extra) };
     if (pages[page]) {
       window.scrollTo(0, 0);
       return Promise.resolve(pages[page]()).catch(e => fill(app, el("h1", {}, "Not found"), el("p", { class: "sub" }, e.message)));
     }
   }
   switch (state.pause) {
-    case "SETUP": return renderSetup();
+    case "SETUP": return state.player?.readyMade ? renderFounding() : renderSetup();
+    case "TROUBLE": return renderTrouble();
+    case "RE_SIGNING": return renderReSigning();
+    case "ACADEMY": return renderAcademyPicks();
+    case "MARKET": return renderMarket();
+    case "RESERVES": return renderReserves();
+    case "ENGINEERS": return renderEngineerPicks();
+    case "SPENDING": return renderSpending();
     case "IN_SEASON":
     case "SEASON_OVER": return renderSeason();
-    case "ADDITIONS": return renderAdditions();
+    case "ADDITIONS": return state.player ? renderOwnOffseason() : renderAdditions();
     case "NEW_TEAMS": return renderNewTeams();
     case "CALENDARS": return renderCalendars();
     default: return renderStuck();
@@ -233,6 +271,7 @@ async function renderMenu() {
         el("p", { class: "muted" }, "A ready-made universe: three series of ten teams, generated drivers, the first season about to begin."),
         el("div", { class: "form" }, el("label", { for: "save-name" }, "Save name", name), start)),
       buildOwnPanel(),
+      organizationModePanel(),
       el("section", { class: "panel" }, el("h2", {}, "Continue a career"), saves)));
   try {
     const list = await api("/saves");
@@ -300,6 +339,7 @@ function renderSeason() {
     el("h1", {}, state.year + " season"), state.completedRounds === 0 ? el("p", { class: "sub" }, link("#/preview/" + state.year + "/" + view.series, "Read the season preview →")) : null,
     el("p", { class: "sub" }, inSeason ? "Week " + (state.nextWeek ?? done + 1) + " of " + (state.weekCount || total) + " is next." : "Chequered flag: every round has run. Close the season to crown the champions and begin the offseason."),
     el("div", { class: "panel flag" }, el("div", { class: "actions" }, inSeason ? next : null, finish), progress),
+    state.player ? ownPanel() : null,
     latestPanel(),
     seriesPanel());
 }
@@ -375,19 +415,18 @@ async function fillResults(body, series) {
     el("div", { class: "stat" }, el("span", {}, "On the lead lap"), el("b", {}, s.leadLap ?? "–"),
       el("div", { class: "muted" }, s.retirements.length + (s.retirements.length === 1 ? " retirement" : " retirements"))),
     ...s.stages.map(st => el("div", { class: "stat" }, el("span", {}, "Stage " + st.stage), el("b", {}, who(st.winner)), el("div", { class: "muted" }, "ends lap " + st.endLap))));
-  const staged = s.stages.length > 0;
+  const staged = s.stages.length > 0, pitted = data.tyreSupplier != null;
   fill(body, 
     crumb(series),
     el("div", { class: "actions" }, picker, el("h2", { style: "margin:0" }, flag(data.country), data.raceName || trackA(data.trackId, data.track)), trackTag(data.trackType),
-      el("span", { class: "muted" }, data.raceName ? [trackA(data.trackId, data.track), " · "] : null, data.laps + " laps")),
+      el("span", { class: "muted" }, data.raceName ? [trackA(data.trackId, data.track), " · "] : null, data.laps + " laps", pitted ? " · " + data.tyreSupplier + " tyres" : null)),
+    el("p", {}, raceA(data.raceId, "Race story: lap by lap →")),
+    conditionsLine(data.conditions),
     summary,
-    table([{ label: "Pos" }, { label: "No." }, { label: "Driver" }, { label: "Team" }, { label: "Grid", num: true }, { label: "+/-", num: true }, { label: "Time / status" },
+    table([{ label: "Pos" }, { label: "No." }, { label: "Driver" }, { label: "Team" }, { label: "Grid", num: true }, { label: "+/-", num: true }, { label: "Time / status" }, ...(pitted ? [{ label: "Tyres" }] : []),
       ...(staged ? [{ label: "Stage pts", num: true }] : []), { label: "Pts", num: true }],
       data.entries.map(e => {
-        let time = e.status;
-        if (e.position === 1) time = raceTime(e.timeMillis);
-        else if (e.status === "Finished" && winner && e.laps === winner.laps) time = "+" + raceTime(e.timeMillis - winner.timeMillis);
-        else if (e.status === "Finished" && winner) time = "+" + (winner.laps - e.laps) + (winner.laps - e.laps === 1 ? " lap" : " laps");
+        const time = timeText(e, winner);
         const gained = e.position && e.grid ? e.grid - e.position : null;
         return el("tr", { class: posClass(e.position) },
           el("td", { class: "pos" }, e.position ?? "–"), el("td", {}, plate(e.number)),
@@ -395,9 +434,17 @@ async function fillResults(body, series) {
             e.pole ? el("span", { class: "tag purple" }, "Pole") : null, e.fastestLap ? el("span", { class: "tag purple" }, "Fastest lap") : null),
           el("td", { class: "muted" }, teamA(e.teamId, e.team)), el("td", { class: "num" }, e.grid ?? "–"),
           el("td", { class: "num" }, gained === null || gained === 0 ? "" : el("span", { class: "gain " + (gained > 0 ? "up" : "down") }, (gained > 0 ? "▲" : "▼") + Math.abs(gained))),
-          el("td", {}, time), staged ? el("td", { class: "num" }, e.stagePoints || "") : null, el("td", { class: "num pts" }, e.points));
+          el("td", {}, time), pitted ? el("td", {}, stintsCell(e)) : null, staged ? el("td", { class: "num" }, e.stagePoints || "") : null, el("td", { class: "num pts" }, e.points));
       })),
     data.overall ? overallTable(data.overall) : null);
+}
+
+// The winner's time, the gap to it, or how a car's race ended
+function timeText(e, winner) {
+  if (e.position === 1) return raceTime(e.timeMillis);
+  if (e.status !== "Finished" || !winner) return e.status;
+  const down = winner.laps - e.laps;
+  return "+" + (down ? down + (down === 1 ? " lap" : " laps") : raceTime(e.timeMillis - winner.timeMillis));
 }
 
 // ------------------------------------------------------------------ the offseason
@@ -661,6 +708,7 @@ function trackEditor(tracks, nations, layouts, onSave) {
   const type = el("select", {}, ["ROAD", "STREET", "OVAL"].map(t => el("option", { value: t }, t.toLowerCase())));
   const length = numberInput(1, { step: 0.001, min: 0.1 });
   const kind = disciplineSelect(TRACK_DISCIPLINES, "CAR");
+  const rain = numberInput("", { min: 0, max: 100, step: 1, placeholder: "its country's" });   // 2.0
   const save = el("button", { type: "button" }, "Save track");
   const remove = el("button", { type: "button", class: "ghost" }, "Remove track");
   const note = el("p", { class: "muted", style: "grid-column:1/-1" });
@@ -671,7 +719,7 @@ function trackEditor(tracks, nations, layouts, onSave) {
     const layout = t.mainTrackId != null;
     nameField.hidden = layout; layoutField.hidden = !layout && !isMain(t); country.disabled = layout;   // a layout takes its track's name and country
     layoutName.value = t.layoutName || ""; layoutName.placeholder = layout ? "" : "optional, e.g. Oval"; separate.hidden = !layouts || !layout;
-    name.value = t.name; country.value = t.country; type.value = t.type; length.value = (t.lengthMetres / 1000).toFixed(3);
+    name.value = t.name; country.value = t.country; rain.value = t.rainPercent; rainField.hidden = !layouts || layout; type.value = t.type; length.value = (t.lengthMetres / 1000).toFixed(3);
     kind.value = t.discipline || "CAR"; kind.disabled = t.used;   // what it's built for is fixed once it's been on a calendar
     remove.hidden = !layouts || t.used || isMain(t);
     note.textContent = (t.earlierNames.length ? "Earlier: " + t.earlierNames.join(", ") + ". " : "") + (layout ? "A layout of " + tracks.find(x => x.id === t.mainTrackId).name + ". " : "") + (t.used ? "Past races keep the length and type they ran on." : isMain(t) ? "" : "Never on a calendar, so it can be removed.");
@@ -682,6 +730,7 @@ function trackEditor(tracks, nations, layouts, onSave) {
     if (current().mainTrackId == null) body.name = name.value.trim();
     if (current().mainTrackId != null || isMain(current())) body.layoutName = layoutName.value.trim();
     if (layouts) Object.assign(body, { country: country.value, type: type.value, lengthMetres: Math.round(Number(length.value) * 1000) });
+    if (layouts && current().mainTrackId == null && (rain.value === "" || Number(rain.value) !== current().rainPercent)) body.rainPercent = rain.value === "" ? null : Number(rain.value);
     if (layouts && !current().used) body.discipline = kind.value;
     onSave(await api("/universe/edit-track", body));
     toast("Track saved");
@@ -696,12 +745,12 @@ function trackEditor(tracks, nations, layouts, onSave) {
     if (!confirm("Make " + t.name + " a separate track, called " + t.ownName + "? Its races stay with it.")) return;
     act(separate, async () => { onSave(await api("/universe/separate-layout", { trackId: t.id })); toast(t.ownName + " is a separate track"); });
   });
-  const nameField = field("Name", name);
+  const nameField = field("Name", name), rainField = field("Chance of rain (%)", rain);
   load();
   if (!sorted.length) return null;
   return el("div", {}, el("h3", {}, layouts ? "Edit a track" : "Rename a track or layout"),
     el("div", { class: "form" }, field("Track", which), nameField, layoutField,
-      layouts ? field("Country", country) : null, layouts ? field("Type", type) : null, layouts ? field("Length (km)", length) : null, layouts ? field("Built for", kind) : null,
+      layouts ? field("Country", country) : null, layouts ? field("Type", type) : null, layouts ? field("Length (km)", length) : null, layouts ? field("Built for", kind) : null, rainField,
       note, save, layouts ? separate : null, layouts ? remove : null));
 }
 
@@ -774,6 +823,711 @@ async function renderCalendars() {
     scoringPanel(universe, next => { universe = next; draw(); }),   // 1.3.1: after the new teams, so points can fit the grids
     addDriverPanel(universe, nations, next => { universe = next; draw(); }));
   draw();
+}
+
+// ------------------------------------------------------------------ Organization mode (2.0)
+
+// The main menu's panel: a new owner in a Quick Start, or in a copy of an existing save
+function organizationModePanel() {
+  const panel = el("section", { class: "panel" }, el("h2", {}, "Organization mode"), el("p", { class: "muted" }, "Loading…"));
+  Promise.all([api("/saves"), nationalities(), api("/styles")]).then(([saves, nations, styles]) => {
+    const name = el("input", { maxlength: 40, placeholder: "My organization career" });
+    const source = el("select", {}, el("option", { value: "" }, "A Quick Start universe"), el("option", { value: "/build" }, "Build my own"), saves.map(s => el("option", { value: s.name }, "A copy of " + s.name)));
+    const year = numberInput(new Date().getFullYear(), { min: 1900, max: 2500 }), yearLabel = field("First season", year);
+    yearLabel.hidden = true;
+    source.addEventListener("change", () => { yearLabel.hidden = source.value !== "/build"; });
+    const owner = el("input", { maxlength: 60, placeholder: "Your owner's name" });
+    const age = numberInput(40, { min: 18, max: 84 });
+    const nation = el("select", {}, options(nations, n => n.code, n => n.name));
+    const gender = el("select", {}, el("option", { value: "FEMALE" }, "Female"), el("option", { value: "MALE" }, "Male"));
+    const funds = el("select", {}, [["MODEST", "Modest: the lowest tier"], ["COMFORTABLE", "Comfortable: the middle"], ["WEALTHY", "Wealthy: the top tier"]].map(([v, t]) => el("option", { value: v }, t)));
+    const style = styleSelect(styles, "NEUTRAL");
+    const go = el("button", { type: "button" }, "Become an owner");
+    go.addEventListener("click", () => act(go, async () => {
+      const where = source.value === "/build" ? { firstYear: Number(year.value) } : { source: source.value || null };
+      const next = await api("/organization-mode", { ...where, name: name.value.trim(), owner: owner.value.trim(), age: Number(age.value), nationality: nation.value, gender: gender.value, money: funds.value, style: style.value });
+      location.hash = "#/";
+      await refresh(next);
+    }));
+    fill(panel, el("h2", {}, "Organization mode"),
+      el("p", { class: "muted" }, "Play as an owner: found an organization and take it to the top. There are no commissioner powers, except that you can add tracks. A copied save stays as it is; only the copy changes. If you build your own, you found your organization as the last step before the drivers arrive."),
+      el("div", { class: "form" }, field("Save name", name), field("Universe", source), yearLabel, field("Owner", owner), field("Age", age), field("Nationality", nation), field("Gender", gender), field("Starting money", funds), field("Management style", style), go));
+  }).catch(e => fill(panel, el("h2", {}, "Organization mode"), el("p", { class: "muted" }, e.message)));
+  return panel;
+}
+
+const styleSelect = (styles, value) => {
+  const select = el("select", {}, styles.map(s => el("option", { value: s.code }, s.name + " (staff pay drivers up to " + s.spends + "% of what the teams can afford, " + (s.academy || "no") + " academy " + (s.academy === 1 ? "place" : "places") + " a year" + (s.topTargets ? ", pays top targets in full" : "") + ")")));
+  select.value = value;
+  return select;
+};
+
+// What an owner without an organization can do now: found one, buy one, be taken in by one in debt, or stop
+async function gettingPanels(done) {
+  const p = await api("/player");
+  if (!p.mayFound) return [retiringPanel(p, await nationalities())].filter(Boolean);
+  const panels = [];
+  const open = p.series.filter(s => s.open);
+  const seriesText = s => (state.pyramids.length > 1 ? s.pyramid + " › " : "") + s.name + ", tier " + s.tier + " (" + s.teams + " of " + s.maxTeams + " teams) · " + moneyText(s.cost);
+  const nations = await nationalities();
+  const series = el("select", {}, open.map(s => el("option", { value: s.id, disabled: !s.affordable }, seriesText(s))));
+  const first = open.find(s => s.affordable);
+  if (first) series.value = String(first.id);
+  const org = el("input", { maxlength: 60, placeholder: "Smith Motorsport" }), team = el("input", { maxlength: 60, placeholder: "Smith Racing" });
+  const nation = el("select", {}, options(nations, n => n.code, n => n.name));
+  nation.value = p.nationality;
+  const found = el("button", { type: "button" }, "Found it");
+  found.addEventListener("click", () => act(found, async () => done(await api("/player/found", { seriesId: Number(series.value), organization: org.value.trim(), team: team.value.trim(), nationality: nation.value }))));
+  panels.push(el("section", { class: "panel flag" }, el("h2", {}, "Found an organization"),
+    el("p", { class: "muted" }, "You have ", money(p.money), ". The founding money becomes the organization's balance; the rest stays yours."),
+    first ? el("div", { class: "form" }, field("Series", series), field("Organization", org), field("Team", team), field("Team's nationality", nation), found)
+      : el("p", {}, open.length ? "You can't afford a team in any series with room." : state.phase === "SETUP" ? "Every series is full. Raise a series' maximum number of teams, or remove a team." : "Every series is full this year.")));
+  if (p.pastOrganizations) {
+    const take = o => {
+      const button = el("button", { type: "button", class: "small", disabled: !o.affordable }, o.price ? "Buy" : "Take over");
+      button.addEventListener("click", () => { if (confirm((o.price ? "Buy " : "Take over ") + o.name + (o.price ? " for " + moneyText(o.price) : "") + "?")) act(button, async () => done(await api("/player/take", { organizationId: o.id }))); });
+      return button;
+    };
+    const rows = p.offers.filter(o => o.affordable), dear = p.offers.length - rows.length;
+    panels.push(el("section", { class: "panel" }, el("h2", {}, "Or an existing one"),
+      el("p", { class: "muted" }, "One in debt is free, because you take on its debt. If you can't afford anything, a struggling one takes you in for nothing." + (dear ? " " + dear + " more cost more than you have." : "")),
+      rows.length ? table([{ label: "Organization" }, { label: "Teams", fixed: true }, { label: "Balance", num: true }, { label: "Price", num: true }, { label: "" }], rows.map(o => el("tr", {}, el("td", {}, orgA(o.id, o.name)),
+        el("td", { class: "muted" }, o.teams.map(t => t.name + " (" + t.series + ")").join(", ")), el("td", { class: "num" }, money(o.balance)), el("td", { class: "num" }, o.price ? money(o.price) : "free"), el("td", {}, take(o)))), { sort: true, limit: 15 })
+        : el("p", {}, "None you can afford this year.")));
+  }
+  if (p.pastOrganizations || p.retiring.must) panels.push(retiringPanel(p, nations));
+  return panels.filter(Boolean);
+}
+
+// Selling the organization, in the offseason
+function sellingPanel(p) {
+  const s = p.sale, head = el("h2", {}, "Sell your organization");
+  if (s.whyNot) return null;
+  const about = "The money becomes yours, and you can buy or found another organization now or in a later year. Years without one don't count in your legacy score.";
+  if (s.offer == null && s.looked) return el("section", { class: "panel" }, head, el("p", { class: "muted" }, "Nobody wanted to buy it this year."));
+  const go = el("button", { type: "button", class: "ghost" }, s.offer != null ? "Sell for " + moneyText(s.offer) : "Look for a buyer");
+  go.addEventListener("click", () => act(go, async () => {
+    if (s.offer == null) {
+      const next = await api("/player/find-buyer", {});
+      await refresh();
+      return toast(next.sale.offer != null ? "Somebody offers " + moneyText(next.sale.offer) : "Nobody wants to buy it this year");
+    }
+    if (confirm("Sell " + p.own.name + " for " + moneyText(s.offer) + "? This can't be undone.")) { await refresh(await api("/player/sell", {})); toast("Sold"); }
+  }));
+  return el("section", { class: "panel" + (s.unasked ? " flag" : "") }, head,
+    el("p", {}, s.offer == null ? ["A buyer would pay ", money(s.usual), p.own.balance < 0 ? ", and pay off the debt. With a debt, there often isn't one." : ". There usually is one, but not always."]
+      : [s.unasked ? "Somebody would like to buy " + p.own.name + " and offers " : "You have a buyer, who offers ", money(s.offer), ...(s.unasked && s.offer > s.usual ? [". The usual price is ", money(s.usual)] : []), ". The offer stands until you continue."]),
+    el("p", { class: "muted" }, about), el("div", { class: "actions" }, go));
+}
+
+// Retiring: to an heir, to somebody new, or for good
+function retiringPanel(p, nations) {
+  const r = p.retiring;
+  if (r.whyNot && !r.startAgain) return null;
+  const style = styleSelect(p.styles, p.style), name = el("input", { maxlength: 60 }), gender = el("select", {}, el("option", { value: "FEMALE" }, "Female"), el("option", { value: "MALE" }, "Male"));
+  const nation = el("select", {}, options(nations, n => n.code, n => n.name)), nationField = field("Nationality", nation), age = numberInput(30);
+  nation.value = p.nationality;
+  const ways = r.startAgain ? [["NEW", "Start again as a new owner"]] : [...(r.heirAges ? [["HEIR", "Hand over to a son or daughter"]] : []), ["NEW", "Start again as a new owner"], ["", "Retire for good and watch"]];
+  const next = el("select", {}, ways.map(([v, t]) => el("option", { value: v }, t))), about = el("p", { class: "muted" }), form = [nationField, field("Name", name), field("Age", age), field("Gender", gender), field("Management style", style)];
+  const draw = () => {
+    const heir = next.value === "HEIR";
+    form.forEach(f => { f.hidden = !next.value; });
+    nationField.hidden = next.value !== "NEW";
+    const [from, to] = heir ? r.heirAges : [18, 84];
+    age.setAttribute("min", from); age.setAttribute("max", to);
+    age.value = String(heir ? Math.min(30, to) : 40);
+    name.value = heir ? r.surname : ""; name.setAttribute("placeholder", heir ? "First name " + r.surname : "The new owner's name");
+    fill(about, heir ? ["They're " + from + " to " + to + " years old, and take over " + (p.own ? p.own.name + " and " : ""), "your own money, ", money(p.money), ". Their legacy score starts fresh, and the family page adds up what you've all won."]
+      : next.value ? ["They start with ", money(r.modest), " and no organization.", p.own ? " " + p.own.name + " goes to a computer owner." : ""]
+      : "You can keep watching this universe, and start again as a new owner in a later offseason." + (p.own ? " " + p.own.name + " goes to a computer owner." : ""));
+  };
+  next.addEventListener("change", draw);
+  const go = el("button", { type: "button", class: r.must ? "" : "ghost" }, r.startAgain ? "Start again" : "Retire");
+  go.addEventListener("click", () => act(go, async () => {
+    if (next.value === "HEIR" && name.value.trim() === r.surname) throw new Error("Give them a first name too");
+    if (!r.startAgain && !confirm("Retire as " + p.name + "? This can't be undone.")) return;
+    await refresh(await api("/player/retire", next.value ? { next: next.value, name: name.value.trim(), age: Number(age.value), gender: gender.value, nationality: nation.value, style: style.value } : {}));
+    toast(next.value ? "You're now " + name.value.trim() : "You've retired");
+  }));
+  draw();
+  return el("section", { class: "panel" + (r.must ? " flag" : "") }, el("h2", {}, r.startAgain ? "Come back" : r.must ? "Time to retire" : "Retire"),
+    r.must ? el("p", {}, "You're " + p.age + ". Choose who comes next before you continue.") : null, el("div", { class: "form" }, field("Next", next), ...form, go), about);
+}
+
+async function renderFounding() {
+  show(el("h1", {}, "Your organization"), el("p", { class: "sub" }, "The universe is ready. Once you've founded your organization, the drivers sign and the first season begins."));
+  show(...await gettingPanels(next => refresh(next)));
+}
+
+// The player's teams, for the season page
+function ownPanel() {
+  const panel = el("section", { class: "panel" }, el("h2", {}, "My organization"), el("p", { class: "muted" }, "Loading…"));
+  api("/player").then(p => fill(panel, el("h2", {}, p.own ? orgA(p.own.id, p.own.name) : "My organization"),
+    p.own ? [ownTeams(p.own), el("div", { class: "actions" }, link("#/mine", "Contracts, lineups and more"))] : el("p", { class: "muted" }, p.retired ? "You've retired. " : p.mayFound ? "You don't have an organization. " : "You don't have an organization: you can get one in the offseason. ", p.pastOrganizations ? link("#/owner/" + p.id, "Your record") : null)))
+    .catch(e => fill(panel, el("p", { class: "muted" }, e.message)));
+  return panel;
+}
+const ownTeams = own => table([{ label: "Team" }, { label: "Series" }, { label: state.phase === "OFFSEASON" ? "Last season" : "Position", number: true, up: true }, { label: "Drivers", fixed: true }, { label: "Reserves", fixed: true }],
+  own.teams.map(t => el("tr", { class: posClass(t.position) }, el("td", {}, flag(t.nationality), teamA(t.id, t.name)), el("td", { class: "muted" }, t.series), el("td", { class: "pos" }, t.position ?? "–"),
+    el("td", {}, t.drivers.length ? t.drivers.map(d => el("div", {}, starChip(d))) : "–"), el("td", {}, t.reserves.length ? t.reserves.map(d => el("div", {}, starChip(d))) : "–"))));
+
+async function renderMine() {
+  if (!state.player) return fill(app, el("h1", {}, "Not found"));
+  const p = await api("/player");
+  show(el("h1", {}, p.own ? p.own.name : "My organization"),
+    el("p", { class: "facts" }, el("span", {}, "Owner ", ownerChip(p)), fact("Age", p.age), fact("Management", p.styles.find(s => s.code === p.style).name), p.own ? el("span", {}, orgA(p.own.id, "Finances and history")) : null));
+  if (p.earlierOwners.length) show(el("p", { class: "facts" }, el("span", {}, "You were ", ...p.earlierOwners.flatMap((o, i) => [i ? ", " : null, ownerChip(o)]))));
+  if (!p.own) return show(ownPanel(), ...await gettingPanels(next => refresh(next)));
+  show(el("div", { class: "stats" }, stat("Balance", money(p.own.balance)), stat("Cuts below", money(p.own.cutsBelow)), stat("Your own money", money(p.money)), await legacyStat(p.id)),
+    el("section", { class: "panel" }, el("h2", {}, "Teams"), ownTeams(p.own)),
+    el("section", { class: "panel" }, el("h2", {}, "Your cars"), el("p", { class: "muted" }, "As your engineers see them" + (p.own.teams.some(t => t.car.some(a => a.change)) ? ", with how each has changed since last season." : ".")), p.own.teams.map(t => carTable(t))),
+    el("section", { class: "panel" }, el("h2", {}, "Academy"), p.own.academy.length ? table([{ label: "Driver" }, { label: "Age", num: true }, { label: "Now", number: true }, { label: "Potential", number: true }], p.own.academy.map(d => el("tr", {},
+      el("td", {}, driverChip(d)), el("td", { class: "num" }, d.age), el("td", {}, stars(d.stars.now)), el("td", {}, stars(d.stars.potential)))), { sort: true }) : el("p", { class: "muted" }, "Nobody at the moment.")),
+    ownerDecisions(p));
+  if (p.own.atPause) show(await foundAnotherPanel(p));
+  show(areasPanel(p));
+  const yours = p.own.areas.filter(a => a.yours).map(a => a.code);
+  if (state.pause === "IN_SEASON" && yours.includes("LINEUPS")) show(lineupsPanel(await api("/player/lineups")));
+  if (state.pause === "IN_SEASON" && yours.includes("DROPS")) show(dropsPanel(await api("/player/drops")));
+  if (yours.includes("CONTRACTS")) show(contractsPanel(await api("/player/contracts")));
+  if (p.own.buyouts.length) show(el("section", { class: "panel" }, el("h2", {}, "Buyouts"),
+    table([{ label: "For" }, { label: "Driver" }, { label: "From" }, { label: "To" }, { label: "Received or paid", num: true }], [...p.own.buyouts].reverse().map(b => el("tr", {}, el("td", {}, b.season), el("td", {}, driverChip(b.driver)),
+      el("td", {}, teamA(b.from.id, b.from.name)), el("td", {}, teamA(b.to.id, b.to.name)), el("td", { class: "num" }, money(b.amount)))), { sort: true })));
+}
+
+// An own team's parts: stars, and an arrow against a season ago
+const changeMark = c => c ? el("span", { class: c === "better" ? "money pos" : c === "worse" ? "money neg" : "muted", title: c === "same" ? "About the same as last season" : (c === "better" ? "Better" : "Worse") + " than last season", role: "img", "aria-label": c === "same" ? "about the same as last season" : c + " than last season" }, c === "better" ? "▲" : c === "worse" ? "▼" : "＝") : null;
+const carTable = t => el("div", {}, el("h3", {}, teamChip(t), el("span", { class: "muted" }, " · " + t.series)),
+  el("p", { class: "facts" }, t.car.map(a => el("span", {}, a.name + " ", stars(a.stars), " ", changeMark(a.change)))));
+
+// Who decides each area: the player or their staff
+function areasPanel(p) {
+  const about = { LINEUPS: "Who stands in, and who sits out a race", CONTRACTS: "Offers for next season, re-signing, moves between your teams and release clauses",
+    ACADEMY: "Who you recruit and let go, each offseason", DROPS: "Dropping a driver who's far below expectation, and who takes the seat", ENGINEERS: "Hiring and letting go, each offseason",
+    MARKET: "Signing drivers for your open seats in rounds, keeping yours, and your reserves",
+    SPENDING: "Improving your cars, pit crews and facilities before each season, and whose powertrain you race",
+    VOTES: "How your teams vote on new teams, calendars and rules, each offseason" };
+  return el("section", { class: "panel" }, el("h2", {}, "Who decides"),
+    el("p", { class: "muted" }, "Your staff follow your management style. You can switch at any time."),
+    el("ul", { class: "list" }, p.own.areas.map(a => {
+      const pick = el("select", { "aria-label": a.name }, el("option", { value: "staff" }, "Your staff"), el("option", { value: "you" }, "You"));
+      pick.value = a.yours ? "you" : "staff";
+      pick.addEventListener("change", () => act(pick, async () => { await refresh(await api("/player/area", { area: a.code, yours: pick.value === "you" })); toast(a.name + ": " + (pick.value === "you" ? "you decide" : "your staff decide")); }));
+      return el("li", {}, el("span", {}, el("b", {}, a.name), el("span", { class: "muted" }, " · " + about[a.code])), pick);
+    })));
+}
+
+// Another team, one an offseason, if the teams there vote it in
+async function foundAnotherPanel(p) {
+  const head = el("h2", {}, "Found another team");
+  if (p.own.whyNoTeam) return el("section", { class: "panel" }, head, el("p", { class: "muted" }, p.own.whyNoTeam + "."));
+  const open = p.own.newTeams.filter(s => s.open), may = s => s.affordable && !s.whyNot, first = open.find(may);
+  if (!first) return el("section", { class: "panel" }, head, el("p", { class: "muted" }, !open.length ? "Every series is full this year." : open.some(s => s.affordable) ? "Every series you can afford has turned you down this year." : "Your organization's balance isn't big enough for a team in any series with room."));
+  const series = el("select", {}, open.map(s => el("option", { value: s.id, disabled: !may(s) }, (state.pyramids.length > 1 ? s.pyramid + " › " : "") + s.name + ", tier " + s.tier + " (" + s.teams + " of " + s.maxTeams + " teams) · " + (s.whyNot ? "turned you down" : "needs " + moneyText(s.cost)))));
+  series.value = String(first.id);
+  const name = el("input", { maxlength: 60, placeholder: "Team name" }), nations = await nationalities(), nation = el("select", {}, options(nations, n => n.code, n => n.name));
+  nation.value = p.nationality;
+  const spot = el("div", {}), go = el("button", { type: "button" }, "Found team");
+  const look = async () => {
+    const s = open.find(x => x.id === Number(series.value));
+    if (!s.vote) return fill(spot, el("p", { class: "muted" }, "The series is short of teams, so you're in without a vote. Joining costs ", money(s.fee), ", shared among its teams."));
+    const g = await api("/player/guess", { seriesId: s.id, kind: "NEW_TEAM" });
+    if (Number(series.value) === s.id) fill(spot, el("p", { class: "muted" }, "Joining costs ", money(s.fee), ", shared among its teams. A refusal costs nothing, and you can try another series."), guessView(g));
+  };
+  series.addEventListener("change", () => look().catch(() => {}));
+  go.addEventListener("click", () => act(go, async () => {
+    const r = await api("/player/found-team", { seriesId: Number(series.value), team: name.value.trim(), nationality: nation.value });
+    await refresh();
+    toast(r.founded ? name.value.trim() + " founded" + (r.vote ? ", " + scoreText(r.vote) : "") : "Turned down, " + scoreText(r.vote));
+  }));
+  await look().catch(() => {});
+  return el("section", { class: "panel" }, head, el("p", { class: "muted" }, "One an offseason. Your organization needs this much in its balance, but founding only spends the entry fee: the team's salaries will spend the rest. The teams already there vote on you, and more than half have to agree."),
+    el("div", { class: "form" }, field("Series", series), field("Team", name), field("Nationality", nation), go), spot);
+}
+
+// ------------------------------------------------------------------ votes
+
+const scoreText = v => v.votesFor + "–" + v.votesAgainst;
+const votesOf = n => n === 1 ? "1 vote" : n + " votes";
+const voterText = v => el("span", {}, v.owner ? ownerChip(v.owner) : orgA(v.organization.id, v.organization.name), el("span", { class: "muted" }, " ", v.owner ? orgA(v.organization.id, v.organization.name) : null, v.votes > 1 ? " · " + votesOf(v.votes) : ""));
+const voterGroup = (title, list) => list.length ? el("div", {}, el("h4", {}, title + " (" + list.reduce((n, v) => n + v.votes, 0) + ")"), el("ul", { class: "list" }, list.map(v => el("li", {}, voterText(v))))) : null;
+// A rough guess at how everyone else will vote
+function guessView(g) {
+  const of = mood => g.guesses.filter(x => x.mood === mood), count = mood => of(mood).reduce((n, v) => n + v.votes, 0);
+  return el("details", { class: "votes" }, el("summary", {}, "Needs " + g.needed + " of " + votesOf(g.votes) + (g.ownVotes ? ", " + g.ownVotes + " yours" : "") + " · likely yes " + count("LIKELY_YES") + ", unsure " + count("UNSURE") + ", likely no " + count("LIKELY_NO")),
+    el("div", { class: "vote-groups" }, voterGroup("Likely yes", of("LIKELY_YES")), voterGroup("Unsure", of("UNSURE")), voterGroup("Likely no", of("LIKELY_NO"))));
+}
+function voteItem(v) {
+  const by = el("p", { class: "muted" }, v.kind, v.by ? [" · proposed by ", orgA(v.by.id, v.by.name)] : v.organization ? " · " + v.organization : null);
+  const title = el("h3", {}, v.team ? teamChip(v.team) : null, v.team ? " to join" : v.text,
+    v.status === "PASSED" ? el("span", { class: "tag purple" }, "Passed " + scoreText(v)) : v.status === "FAILED" ? el("span", { class: "tag" }, "Turned down " + scoreText(v)) : v.status === "DROPPED" ? el("span", { class: "tag" }, "No longer possible") : null);
+  if (v.status !== "OPEN")
+    return el("div", { class: "vote" }, title, by, v.ballots.length ? el("details", { class: "votes" }, el("summary", {}, "Who voted how"),
+      el("div", { class: "vote-groups" }, voterGroup("For", v.ballots.filter(b => b.yes)), voterGroup("Against", v.ballots.filter(b => !b.yes)))) : null);
+  const cast = (label, yes) => {
+    const b = el("button", { type: "button", class: yes ? "small" : "small ghost" }, label);
+    b.addEventListener("click", () => act(b, async () => { const r = await api("/player/vote", { id: v.id, yes }); await refresh(); toast(r.status === "DROPPED" ? "No longer possible" : (r.status === "PASSED" ? "Passed " : "Turned down ") + scoreText(r)); }));
+    return b;
+  };
+  return el("div", { class: "vote" }, title, by, guessView(v), v.yourVote ? el("div", { class: "actions" }, cast("Vote for", true), cast("Vote against", false)) : null);
+}
+async function votesPanel() {
+  const v = await api("/player/votes");
+  const name = s => (state.pyramids.length > 1 ? s.pyramid + " › " : "") + s.name;
+  const waiting = v.mine.flatMap(s => s.proposals).filter(x => x.status === "OPEN").length;
+  return el("section", { class: "panel" }, el("h2", {}, "Votes"),
+    el("p", { class: "muted" }, "Each team that raced last season has one vote in its series. Calendar changes and new teams need more than half, rule changes two thirds. What passes counts from next season." +
+      (waiting ? " Your staff vote on anything you leave." : v.yours || !v.mine.length ? "" : " Your staff vote for you.")),
+    v.started.length ? el("p", {}, el("b", {}, "New series: "), v.started.map(name).join(", ") + ". Its first teams join when you continue. Until then you can found a team there without a vote.") : null,
+    ...v.mine.map(s => {
+      const spot = el("div", {}), propose = el("button", { type: "button", class: "small ghost" }, "Propose a change");
+      propose.addEventListener("click", () => act(propose, async () => fill(spot, proposeForm(await api("/player/ideas?series=" + s.id)))));
+      return el("div", {}, el("h3", { class: "vote-series" }, name(s)), s.proposals.length ? s.proposals.map(voteItem) : el("p", { class: "muted" }, "Nobody else proposed anything this year."),
+        s.whyNotPropose ? null : el("div", { class: "actions" }, propose), spot);
+    }),
+    v.others.length ? el("details", { class: "votes" }, el("summary", {}, "Other series (" + v.others.reduce((n, s) => n + s.proposals.length, 0) + " votes)"),
+      ...v.others.map(s => el("div", {}, el("h3", { class: "vote-series" }, name(s)), s.proposals.map(voteItem)))) : !v.mine.length ? el("p", { class: "muted" }, "Nothing was voted on this year.") : null);
+}
+// One proposal a year for each series the player races in
+function proposeForm(ideas) {
+  const kinds = [];
+  if (ideas.tracks?.length) kinds.push(["ADD_RACE", "Add a race"]);
+  if (ideas.races?.length) kinds.push(["DROP_RACE", "Drop a race"]);
+  if (ideas.races?.length && ideas.tracks?.length) kinds.push(["SWAP_RACE", "Replace a race"]);
+  if (ideas.rules.length) kinds.push(["RULE", "Change the rules"]);
+  if (!kinds.length) return el("p", { class: "muted" }, "There's nothing left to propose here this year.");
+  const kind = el("select", {}, kinds.map(([value, label]) => el("option", { value }, label)));
+  const race = el("select", {}, (ideas.races || []).map(r => el("option", { value: r.id }, "Week " + r.week + ": " + (r.race ? r.race + ", " : "") + r.name + " (" + r.type + ")")));
+  const tracks = [...(ideas.tracks || [])].sort((a, b) => a.name.localeCompare(b.name));
+  const track = el("select", {}, tracks.map(t => el("option", { value: t.id }, t.name + " (" + t.type + ")")));
+  const rule = el("select", {}, ideas.rules.map((r, i) => el("option", { value: i }, r.text)));
+  const raceField = field("Race", race), trackField = field("Track", track), ruleField = field("Rule", rule), spot = el("div", {}), go = el("button", { type: "button" }, "Propose it");
+  const idea = () => {
+    const r = ideas.rules[Number(rule.value)];
+    return kind.value === "RULE" ? { seriesId: ideas.id, kind: r.kind, otherId: r.otherId, supplier: r.supplier }
+      : kind.value === "ADD_RACE" ? { seriesId: ideas.id, kind: "ADD_RACE", trackId: Number(track.value) }
+      : { seriesId: ideas.id, kind: kind.value, trackId: Number(race.value), otherId: kind.value === "SWAP_RACE" ? Number(track.value) : null };
+  };
+  let asked = 0;
+  const look = async () => {
+    raceField.hidden = !["DROP_RACE", "SWAP_RACE"].includes(kind.value); trackField.hidden = !["ADD_RACE", "SWAP_RACE"].includes(kind.value); ruleField.hidden = kind.value !== "RULE";
+    const turn = ++asked;
+    try {
+      const g = await api("/player/guess", idea());
+      if (turn === asked) { fill(spot, guessView(g)); go.disabled = false; }
+    } catch (e) { if (turn === asked) { fill(spot, el("p", { class: "muted" }, e.message)); go.disabled = true; } }
+  };
+  [kind, race, track, rule].forEach(x => x.addEventListener("change", look));
+  go.addEventListener("click", () => act(go, async () => { const r = await api("/player/propose", idea()); await refresh(); toast(r.text + ": " + (r.status === "PASSED" ? "passed " : "turned down ") + scoreText(r)); }));
+  look();
+  return el("div", {}, el("p", { class: "muted" }, "One proposal a year in each series you race in. The vote is held straight away."),
+    el("div", { class: "form" }, field("Change", kind), raceField, trackField, ruleField, go), spot);
+}
+
+// The player's drivers, their deals and offers for next season
+const driverCells = d => [el("td", {}, driverChip(d)), el("td", { class: "num" }, d.age), el("td", {}, stars(d.stars.now)), el("td", {}, stars(d.stars.potential))];
+const driverColumns = [{ label: "Driver" }, { label: "Age", num: true }, { label: "Now", number: true }, { label: "Potential", number: true }];
+function contractsPanel(c) {
+  const spot = el("div", {});
+  const rows = c.drivers.map(d => {
+    let last = el("span", { class: "muted" }, d.whyNot || (d.options && !d.options.length ? "No free seat for them next season" : ""));
+    if (d.options?.length) {
+      last = el("button", { type: "button", class: "small" }, "Make an offer");
+      last.addEventListener("click", () => { fill(spot, offerForm(d, c)); spot.scrollIntoView?.({ block: "nearest" }); });
+    }
+    const release = d.release == null ? null : el("button", { type: "button", class: "small ghost" }, "Release");
+    if (release) release.addEventListener("click", () => { if (confirm("Use the release clause and let " + d.name + " go?")) act(release, async () => refresh(await api("/player/release", { contractId: d.release }))); });
+    return el("tr", {}, ...driverCells(d), el("td", {}, d.team ? [teamA(d.team.id, d.team.name), el("span", { class: "muted" }, " · " + d.role.toLowerCase())] : el("span", { class: "muted" }, "Academy")),
+      el("td", { class: "num" }, d.until ?? "–"), el("td", { class: "num" }, d.salary != null ? money(d.salary) : "–"),
+      el("td", {}, d.next ? [teamA(d.next.team.id, d.next.team.name), el("span", { class: "muted" }, " · " + d.next.role.toLowerCase() + " until " + d.next.until)] : el("span", { class: "muted" }, "Nothing yet")), el("td", {}, last, release));
+  });
+  return el("section", { class: "panel" }, el("h2", {}, "Contracts for " + c.next),
+    el("p", { class: "muted" }, "Your balance, less salaries already agreed for " + c.next + ", is ", money(c.budget), ". New terms start next season and replace any years left."),
+    rows.length ? table([...driverColumns, { label: "Now with" }, { label: "Until", num: true }, { label: "Salary", num: true }, { label: "Next season" }, { label: "" }], rows, { sort: true }) : el("p", { class: "muted" }, "You don't have any drivers."), spot);
+}
+
+function offerForm(d, c) {
+  const seat = el("select", {}, d.options.map((o, i) => el("option", { value: i }, o.team + ", " + o.series + (o.type === "RESERVE" ? " (reserve)" : ""))));
+  const years = el("select", {}), salary = numberInput(0, { min: 0, step: 1000 }), mood = el("b", {}), about = el("p", { class: "muted" });
+  const option = () => d.options[Number(seat.value)];
+  let asked = 0;
+  const askMood = async () => {
+    const o = option(), turn = ++asked, amount = Math.round(Number(salary.value));
+    if (!(amount >= o.least)) return fill(mood, "–");
+    const answer = await api("/player/mood", { driverId: d.id, teamId: o.teamId, type: o.type, salary: amount });
+    if (turn === asked) fill(mood, answer.mood);
+  };
+  const choose = () => {
+    const o = option();
+    fill(years, Array.from({ length: o.seasons }, (x, i) => el("option", { value: i + 1 }, i + 1 + (i ? " seasons" : " season") + ", until " + (c.next + i))));
+    salary.value = Math.min(o.ask, o.most);
+    salary.min = o.least;
+    salary.max = o.most;
+    fill(about, "They ask for ", money(o.ask), " a year. You can pay from ", money(o.least), " to ", money(o.most), ".");
+    fill(mood, o.mood);
+  };
+  seat.addEventListener("change", choose);
+  salary.addEventListener("change", () => askMood().catch(e => toast(e.message)));
+  choose();
+  const go = el("button", { type: "button" }, "Offer it");
+  go.addEventListener("click", () => act(go, async () => {
+    const o = option();
+    const answer = await api("/player/offer", { driverId: d.id, teamId: o.teamId, type: o.type, seasons: Number(years.value), salary: Math.round(Number(salary.value)) });
+    await refresh(answer.state);
+    toast(d.name + (answer.accepted ? " signs for " + c.next : " turns you down"));
+  }));
+  return el("div", { style: "margin-top:14px" }, el("h3", {}, "An offer for " + d.name), about,
+    el("div", { class: "form" }, field("Seat", seat), field("Length", years), field("Salary a year", salary), go), el("p", {}, "How they feel about it: ", mood));
+}
+
+// Who sits out the next race, and who would stand in
+function lineupsPanel(teams) {
+  return el("section", { class: "panel" }, el("h2", {}, "Lineups"), el("p", { class: "muted" }, "A driver you rest sits out one race, if somebody can stand in. The first free driver in the list takes any empty car."),
+    teams.map(t => {
+      const order = [...t.standIns];
+      const list = el("div", { class: "cal" });
+      const save = () => act(list, async () => { await api("/player/stand-ins", { teamId: t.id, drivers: order.map(d => d.id) }); draw(); });
+      const draw = () => fill(list, order.map((d, i) => {
+        const up = el("button", { type: "button", class: "small ghost", disabled: i === 0, "aria-label": "Move " + d.name + " up" }, "↑");
+        up.addEventListener("click", () => { [order[i - 1], order[i]] = [order[i], order[i - 1]]; save(); });
+        return el("div", { class: "cal-row" }, el("span", {}, (i + 1) + ". ", starChip(d)), up);
+      }));
+      draw();
+      return el("div", {}, el("h3", {}, teamChip(t)), t.races ? null : el("p", { class: "muted" }, "No race this week."),
+        el("div", { class: "cal" }, t.drivers.map(d => {
+          const rest = el("button", { type: "button", class: "small ghost", disabled: !t.races || d.absent || (!order.length && !d.resting) }, d.resting ? "Race after all" : "Rest");
+          rest.addEventListener("click", () => act(rest, async () => refresh(await api("/player/rest", { driverId: d.id, rested: !d.resting }))));
+          return el("div", { class: "cal-row" }, el("span", {}, starChip(d), d.absent ? el("span", { class: "muted" }, " · out: " + d.absent.toLowerCase()) : d.resting ? el("span", { class: "muted" }, " · rested for the next race") : null), rest);
+        })), el("p", { class: "crumb", style: "margin-top:10px" }, "Stand-ins"), order.length ? list : el("p", { class: "muted" }, "Nobody can stand in this week."));
+    }));
+}
+
+// Drivers the rules let the player drop now
+function dropsPanel(rows) {
+  return el("section", { class: "panel" }, el("h2", {}, "Drops"),
+    rows.length ? rows.map(r => {
+      const pick = el("select", {}, el("option", { value: "" }, "Let your staff choose"), r.candidates.map(d => el("option", { value: d.id }, d.name + ", " + d.age + ", " + starText(d.stars.now) + " now, " + starText(d.stars.potential) + " potential")));
+      const drop = el("button", { type: "button" }, "Drop");
+      drop.addEventListener("click", () => { if (confirm("Drop " + r.driver.name + "? This can't be undone.")) act(drop, async () => { await refresh(await api("/player/drop", { contractId: r.contractId, driverId: pick.value ? Number(pick.value) : null })); toast(r.driver.name + " dropped"); }); });
+      return el("div", {}, el("p", {}, starChip(r.driver), " is far below expectation at ", teamChip(r.team)), el("div", { class: "form" }, field("Replacement" + (r.from ? ", from " + r.from : ""), pick), drop));
+    }) : el("p", { class: "muted" }, "Nobody can be dropped now. You can drop a driver who's far below expectation in their second season or later, from a third of the way in until the last two races, once per team."));
+}
+
+// ---- the offseason steps the player runs themselves
+function carryOnPanel(title, text) {
+  const go = el("button", { type: "button" }, "Continue");
+  go.addEventListener("click", () => act(go, async () => { view.tab = "standings"; await refresh(await api("/player/continue", {})); }));
+  return el("section", { class: "panel flag" }, el("h2", {}, title), el("p", { class: "muted" }, text), el("div", { class: "actions" }, go));
+}
+async function renderReSigning() {
+  offseasonHeader("Contracts", "your drivers' contracts are running out.");
+  show(carryOnPanel("Before the market opens", "Keep the drivers you want, or move them between your teams. Anyone you leave can sign for any team once the market opens."), contractsPanel(await api("/player/contracts")));
+}
+async function renderAcademyPicks() {
+  offseasonHeader("Academy", "this year's rookies have arrived.");
+  const a = await api("/player/academy");
+  const targets = [...a.targets];
+  const named = el("div", { class: "cal" }), all = Object.fromEntries(a.eligible.map(d => [d.id, d])), boxes = {};
+  const moods = {}, save = () => act(named, async () => { const now = await api("/player/academy-targets", { drivers: targets }); now.eligible.forEach(d => { if (moods[d.id]) moods[d.id].textContent = d.chance; }); draw(); });
+  const draw = () => {
+    fill(named, targets.length ? targets.map((id, i) => {
+      const up = el("button", { type: "button", class: "small ghost", disabled: i === 0, "aria-label": "Move up" }, "↑"), off = el("button", { type: "button", class: "small ghost", "aria-label": "Remove" }, "✕");
+      up.addEventListener("click", () => { [targets[i - 1], targets[i]] = [targets[i], targets[i - 1]]; save(); });
+      off.addEventListener("click", () => { targets.splice(i, 1); save(); });
+      return el("div", { class: "cal-row" }, el("span", {}, (i + 1) + ". ", all[id] ? starChip(all[id]) : "Driver " + id), el("span", {}, up, off));
+    }) : el("p", { class: "muted" }, "Nobody yet."));
+    for (const [id, box] of Object.entries(boxes)) box.checked = targets.includes(Number(id));
+  };
+  if (a.answers) show(el("section", { class: "panel" }, el("h2", {}, "What they said"), el("ul", { class: "list" }, a.answers.map(d => el("li", {}, starChip(d),
+    d.yours ? el("span", {}, "Joins you") : d.academy ? el("span", { class: "muted" }, "Joins ", orgA(d.academy.id, d.academy.name)) : el("span", { class: "muted" }, "Not signed: your places filled first"))))));
+  show(carryOnPanel(a.answers ? "Anyone else?" : "Your list", a.answers ? a.places && !a.eligible.length ? "Every other young driver has joined an academy, so there's nobody left to ask." : a.places ? "You have " + a.places + (a.places === 1 ? " place" : " places") + " left. The other academies have chosen, so pick from who's left, or continue without." : "Your places are filled."
+    : a.places ? "Put the drivers you want in order. Up to " + a.places + " join, but each picks their best offer, so list some spares. You hear back before you move on, and can fill any places left over." : "You need a top-tier team to recruit."));
+  if (a.places && a.eligible.length) show(el("section", { class: "panel" }, el("h2", {}, "Offers, first choice first"), named));
+  show(el("section", { class: "panel" }, el("h2", {}, "Your academy"), a.members.length ? table([...driverColumns, { label: "" }], a.members.map(d => {
+    const go = el("button", { type: "button", class: "small ghost" }, "Let go");
+    go.addEventListener("click", () => { if (confirm("Let " + d.name + " go? They can't come back.")) act(go, async () => { await api("/player/academy-let-go", { driverId: d.id }); await render(); }); });
+    return el("tr", {}, ...driverCells(d), el("td", {}, go));
+  }), { sort: true }) : el("p", { class: "muted" }, "Nobody at the moment.")));
+  if (a.places && a.eligible.length) show(el("section", { class: "panel" }, el("h2", {}, "Who you could recruit"),
+    a.answers ? null : el("p", { class: "muted" }, "Young drivers like to be wanted: your first choice is the most likely to join, and the chances below move as you list them. They also like academies with a team in a prestigious series, a team from their country, a record of getting drivers into top series, and few others to share the seats with. Anyone who already races for you is much keener."), a.inAll > a.eligible.length ? el("p", { class: "muted" }, "The best " + a.eligible.length + " of " + a.inAll + ".") : null,
+    table([{ label: "" }, ...driverColumns, { label: "Chance" }, { label: "Seat" }], a.eligible.map(d => {
+      const box = boxes[d.id] = el("input", { type: "checkbox", "aria-label": "Offer " + d.name + " a place" });
+      box.addEventListener("change", () => { if (box.checked) targets.push(d.id); else targets.splice(targets.indexOf(d.id), 1); save(); });
+      return el("tr", {}, el("td", {}, box), ...driverCells(d), moods[d.id] = el("td", {}, d.chance), el("td", { class: "muted" }, d.team ? teamA(d.team.id, d.team.name) : "Free agent"));
+    }), { sort: true })));
+  draw();
+}
+// ---- the driver market, in rounds
+const seatText = t => [teamA(t.id, t.name), el("span", { class: "muted" }, " · " + t.series)];
+function marketEvents(m) {
+  if (!m.events.length) return null;
+  const say = e => ({
+    OUTBID: () => [starChip(e.driver), " has a better offer than yours, from ", ...seatText(e.other)],
+    REFUSED: () => [starChip(e.driver), " turns you down", e.other ? [" to stay with ", ...seatText(e.other)] : null],
+    SIGNED: () => [starChip(e.driver), " signs for ", teamA(e.team.id, e.team.name), e.amount ? [". You paid ", ...seatText(e.other), " ", money(e.amount)] : null],
+    LEFT: () => [starChip(e.driver), " leaves ", teamA(e.team.id, e.team.name), " for ", ...seatText(e.other), e.amount ? [". They paid you ", money(e.amount)] : null],
+    STAYED: () => [starChip(e.driver), " stays with ", teamA(e.team.id, e.team.name), " for ", money(e.amount), " a year"],
+  })[e.kind]().flat(2);
+  return el("section", { class: "panel" }, el("h2", {}, "Last round"), el("ul", { class: "list" }, m.events.map(e => el("li", {}, el("span", {}, ...say(e))))));
+}
+async function renderMarket() {
+  offseasonHeader("Driver market", "teams are signing drivers for next season.");
+  const m = await api("/player/market");
+  const go = el("button", { type: "button" }, m.round === m.rounds ? "Finish the market" : "Play round " + m.round), skip = el("button", { type: "button", class: "ghost" }, "Skip ahead");
+  go.addEventListener("click", () => act(go, async () => refresh(await api("/player/continue", {}))));
+  skip.addEventListener("click", () => act(skip, async () => refresh(await api("/player/market-skip", {}))));
+  const open = m.teams.reduce((n, t) => n + t.free, 0);
+  show(el("section", { class: "panel flag" }, el("h2", {}, "Round " + m.round + " of " + m.rounds),
+    el("p", { class: "muted" }, (open ? "You have " + open + (open === 1 ? " seat" : " seats") + " to fill. " : "All your seats have a driver or an offer out. ") + "Drivers hold their best offer until the last round, then sign. Your staff fill any seat you leave open. Skipping ahead stops when something involves you."),
+    el("p", {}, "You can still promise ", money(m.budget), " for " + m.season + "."), el("div", { class: "actions" }, go, skip)), marketEvents(m));
+  if (m.approaches.length) show(el("section", { class: "panel flag" }, el("h2", {}, "Other teams want your drivers"),
+    el("p", { class: "muted" }, "They leave when you play this round, unless better pay keeps them. You can only answer once for each driver, and the pay lasts for the rest of their contract."), m.approaches.map(approachForm)));
+  show(el("section", { class: "panel" }, el("h2", {}, "Your seats for " + m.season), m.teams.map(t => el("div", {}, el("h3", {}, teamChip(t), el("span", { class: "muted" }, " · " + t.series)),
+    el("ul", { class: "list" }, t.drivers.map(d => el("li", {}, el("span", {}, starChip(d), el("span", { class: "muted" }, " · signed until " + d.until)), money(d.salary))),
+      t.offers.map(o => {
+        const back = el("button", { type: "button", class: "small ghost" }, "Withdraw");
+        back.addEventListener("click", () => act(back, async () => refresh(await api("/player/bid-withdraw", { driverId: o.driver.id }))));
+        return el("li", {}, el("span", {}, starChip(o.driver), el("span", { class: "muted" }, " · " + (o.leading ? "yours is their best offer" : "offer goes out this round") + ", " + o.seasons + (o.seasons === 1 ? " season, " : " seasons, ")), money(o.salary), o.buyout ? [" and a buyout of ", money(o.buyout)] : null), back);
+      }), t.free ? el("li", {}, el("span", { class: "muted" }, t.free + (t.free === 1 ? " open seat" : " open seats"))) : null)))));
+  if (!m.candidates.length) { if (open) show(el("section", { class: "panel" }, el("p", { class: "muted" }, "Nobody you could sign is free."))); return; }
+  const spot = el("div", {}), find = el("input", { placeholder: "Find a driver", "aria-label": "Find a driver" }), list = el("div", {});
+  const draw = () => {
+    const q = find.value.trim().toLowerCase(), rows = m.candidates.filter(d => !q || d.name.toLowerCase().includes(q));
+    fill(list, rows.length ? el("div", { class: "fit" }, table([...driverColumns, { label: "Contract" }, { label: "Best offer" }, { label: "At their ask" }, { label: "" }], rows.map(d => {
+      const ask = el("button", { type: "button", class: "small" }, "Offer");
+      ask.setAttribute("aria-label", "Make " + d.name + " an offer");
+      ask.addEventListener("click", () => { fill(spot, bidForm(d, m)); spot.scrollIntoView?.({ block: "nearest" }); });
+      return el("tr", {}, ...driverCells(d), el("td", {}, d.with ? [...seatText(d.with), el("div", { class: "muted" }, "Until " + d.until, d.buyout ? [", buyout ", money(d.buyout)] : null)] : el("span", { class: "muted" }, "Free agent")),
+        el("td", {}, d.leader ? seatText(d.leader) : el("span", { class: "muted" }, "None")), el("td", {}, d.options[0].mood), el("td", {}, ask));
+    }), { sort: true })) : el("p", { class: "muted" }, "Nobody by that name."));
+  };
+  find.addEventListener("input", draw);
+  draw();
+  show(el("section", { class: "panel" }, el("h2", {}, "Drivers you could sign"), el("p", { class: "muted" }, (m.inAll > m.candidates.length ? "The best " + m.candidates.length + " of " + m.inAll + ". " : "") + "A driver under contract only moves for a step up, and you pay their team the buyout: double the whole contract if it's new, otherwise the pay left on it."),
+    spot, find, list));
+}
+function bidForm(d, m) {
+  const seat = el("select", {}, d.options.map((o, i) => el("option", { value: i }, o.team + ", " + o.series)));
+  const years = el("select", {}, Array.from({ length: m.seasons }, (x, i) => el("option", { value: i + 1 }, i + 1 + (i ? " seasons" : " season") + ", until " + (m.season + i))));
+  const salary = numberInput(0, { min: 0, step: 1000 }), mood = el("b", {}), about = el("p", { class: "muted" }), option = () => d.options[Number(seat.value)];
+  let asked = 0;
+  const choose = () => {
+    const o = option();
+    salary.value = Math.max(o.least, Math.min(o.ask, o.most)); salary.min = o.least; salary.max = o.most;
+    fill(about, "They ask for ", money(o.ask), " a year. You can pay from ", money(o.least), " to ", money(o.most), d.buyout ? [", after a buyout of ", money(d.buyout)] : null, ".");
+    fill(mood, o.mood);
+  };
+  seat.addEventListener("change", choose);
+  salary.addEventListener("change", async () => { const turn = ++asked; try { const a = await api("/player/bid-mood", { driverId: d.id, teamId: option().teamId, salary: Math.round(Number(salary.value)) }); if (turn === asked) fill(mood, a.mood); } catch (e) { toast(e.message); } });
+  choose();
+  const go = el("button", { type: "button" }, "Offer it");
+  go.addEventListener("click", () => act(go, async () => { await refresh(await api("/player/bid", { driverId: d.id, teamId: option().teamId, seasons: Number(years.value), salary: Math.round(Number(salary.value)) })); toast("Your offer to " + d.name + " goes out when you play the round"); }));
+  return el("div", { style: "margin-bottom:14px" }, el("h3", {}, "An offer for " + d.name), about, el("div", { class: "form" }, field("Seat", seat), field("Length", years), field("Salary a year", salary), go), el("p", {}, "Compared with their best alternative: ", mood));
+}
+function approachForm(a) {
+  const salary = numberInput(a.match ?? Math.min(a.most, Math.round(a.salary * 1.25)), { min: a.salary + 1, max: a.most, step: 1000 }), mood = el("b", {}, a.mood || "Likely to leave"), go = el("button", { type: "button" }, a.match == null ? "Offer better pay" : "Change your offer");
+  const look = async () => { try { fill(mood, (await api("/player/bid-mood", { driverId: a.driver.id, salary: Math.round(Number(salary.value)) })).mood); } catch (e) { toast(e.message); } };
+  salary.addEventListener("change", look);
+  go.addEventListener("click", () => act(go, async () => { await refresh(await api("/player/match", { driverId: a.driver.id, salary: Math.round(Number(salary.value)) })); toast(a.driver.name + " will answer when you play the round"); }));
+  const back = a.match == null ? null : el("button", { type: "button", class: "ghost" }, "Withdraw");
+  if (back) back.addEventListener("click", () => act(back, async () => refresh(await api("/player/match", { driverId: a.driver.id }))));
+  const can = a.most > a.salary;
+  if (can && a.match == null) look();
+  return el("div", { style: "margin-top:12px" }, el("p", {}, starChip(a.driver), " has an offer from ", ...seatText(a.by), ". They earn ", money(a.salary), " at ", teamA(a.team.id, a.team.name), ". If they leave you're paid ", money(a.buyout), "."),
+    can ? [el("div", { class: "form" }, field("Salary a year, up to " + moneyText(a.most), salary), go, back), el("p", {}, a.match == null ? "With that pay: " : "You've offered better pay: ", mood)] : el("p", { class: "muted" }, "You can't afford to pay them more."));
+}
+async function renderReserves() {
+  offseasonHeader("The market is over", "the race seats are filled.");
+  const m = await api("/player/market");
+  show(m.reserves.length ? carryOnPanel("Your reserves", "Put the drivers you want in order for each team. Each picks their best offer, so list some spares. Nobody else joins as a reserve.")
+      : carryOnPanel("Your drivers for " + m.season, "Only teams in a top-tier series have reserves."), marketEvents(m),
+    el("section", { class: "panel" }, el("h2", {}, "Your seats for " + m.season), m.teams.map(t => el("div", {}, el("h3", {}, teamChip(t), el("span", { class: "muted" }, " · " + t.series)),
+      el("ul", { class: "list" }, t.drivers.map(d => el("li", {}, el("span", {}, starChip(d), el("span", { class: "muted" }, " · signed until " + d.until)), money(d.salary))))))));
+  for (const t of m.reserves) {
+    const targets = [...t.targets], named = el("div", { class: "cal" }), boxes = {};
+    const save = () => act(named, async () => { await api("/player/reserves", { teamId: t.id, drivers: targets.map(d => d.id) }); draw(); });
+    const draw = () => {
+      fill(named, targets.length ? targets.map((d, i) => {
+        const up = el("button", { type: "button", class: "small ghost", disabled: i === 0, "aria-label": "Move up" }, "↑"), off = el("button", { type: "button", class: "small ghost", "aria-label": "Remove" }, "✕");
+        up.addEventListener("click", () => { [targets[i - 1], targets[i]] = [targets[i], targets[i - 1]]; save(); });
+        off.addEventListener("click", () => { targets.splice(i, 1); save(); });
+        return el("div", { class: "cal-row" }, el("span", {}, (i + 1) + ". ", starChip(d)), el("span", {}, up, off));
+      }) : el("p", { class: "muted" }, "Nobody yet."));
+      for (const [id, box] of Object.entries(boxes)) box.checked = targets.some(d => d.id === Number(id));
+    };
+    show(el("section", { class: "panel" }, el("h2", {}, t.name), el("p", { class: "muted" }, t.places + (t.places === 1 ? " reserve place" : " reserve places") + ", for one season."), named,
+      table([{ label: "" }, ...driverColumns, { label: "Seat" }, { label: "Salary", num: true }], t.candidates.map(d => {
+        const box = boxes[d.id] = el("input", { type: "checkbox", "aria-label": "Ask " + d.name });
+        box.addEventListener("change", () => { if (box.checked) targets.push(d); else targets.splice(targets.findIndex(x => x.id === d.id), 1); save(); });
+        return el("tr", {}, el("td", {}, box), ...driverCells(d), el("td", { class: "muted" }, d.team ? teamA(d.team.id, d.team.name) : "Free agent"), el("td", { class: "num" }, money(d.salary)));
+      }), { sort: true })));
+    draw();
+  }
+}
+// Before the season: spend on the cars, then see how it went
+const RESULTS = { BREAKTHROUGH: "A breakthrough", GAIN: "It worked", LITTLE: "Little came of it" };
+async function renderSpending() {
+  offseasonHeader("Spending", "everyone is signed.");
+  const s = await api("/player/spending");
+  if (s.done) {
+    const go = el("button", { type: "button" }, "Start the season");
+    go.addEventListener("click", () => act(go, async () => refresh(await api("/player/continue", {}))));
+    show(el("section", { class: "panel" }, el("h2", {}, "Your cars for " + s.season), el("p", { class: "muted" }, "You spent ", money(s.spent), ". Every car slips back toward average over the winter and the other teams spend too, so an arrow shows where a part ended up against last season."), el("div", { class: "actions" }, go)));
+    const result = a => [el("td", {}, a.name), el("td", { class: "num" }, a.amount ? money(a.amount) : "–"), el("td", {}, a.result ? el("span", a.result === "BREAKTHROUGH" ? { class: "tag purple" } : {}, RESULTS[a.result]) : el("span", { class: "muted" }, "Nothing spent")), el("td", {}, stars(a.stars), " ", changeMark(a.change))];
+    const columns = [{ label: "On" }, { label: "Spent", num: true }, { label: "Result" }, { label: "Now" }];
+    for (const t of s.teams) show(el("section", { class: "panel" }, el("h2", {}, t.name), el("p", { class: "muted" }, t.series), table(columns, t.areas.map(a => el("tr", {}, ...result(a))))));
+    for (const p of s.powertrains) show(el("section", { class: "panel" }, el("h2", {}, "Powertrain · " + p.series),
+      p.own ? [table(columns, [el("tr", {}, ...result(p.own))]), el("p", { class: "muted" }, p.customers.length ? "Also raced by " : "No other team buys it this season.", ...p.customers.flatMap((t, i) => [i ? ", " : "", teamA(t.id, t.name)]))]
+        : el("p", {}, "You buy from: " + (p.suppliers.find(x => x.id === p.supplierId)?.name || "Independent supplier"))));
+    return;
+  }
+  const inputs = [], left = el("b", {}), over = el("p", { class: "money neg", role: "alert", hidden: true }, "That's more than you have.");
+  const go = el("button", { type: "button" }, "Spend it");
+  const value = i => i.box.disabled ? 0 : Math.max(0, Math.round(Number(i.box.value) || 0));
+  const total = () => inputs.reduce((sum, i) => sum + value(i), 0);
+  const buys = (amount, scale) => { const share = 1 - Math.exp(-amount / scale); return !amount ? "Nothing" : share < 0.15 ? "Very little" : share < 0.4 ? "A small push" : share < 0.65 ? "A good push" : share < 0.88 ? "A big push" : "About all money can buy"; };
+  const update = () => {
+    const rest = s.budget - total();
+    fill(left, money(rest)); over.hidden = rest >= 0; go.disabled = rest < 0;
+    for (const i of inputs) i.about.textContent = buys(value(i), i.scale);
+  };
+  const entry = (keys, scale, label) => {
+    const box = numberInput("", { min: 0, step: 10000, placeholder: "0", "aria-label": label }), about = el("span", { class: "muted" });
+    box.addEventListener("input", update);
+    inputs.push({ ...keys, box, about, scale });
+    return inputs[inputs.length - 1];
+  };
+  show(el("div", { class: "stats" }, stat("To spend", money(s.budget)), stat("Left after this", left), stat("Salaries this season", money(s.salaries))),
+    el("section", { class: "panel" }, el("h2", {}, "Before the " + s.season + " season"),
+      el("p", { class: "muted" }, "Each part usually improves with the money, now and then by a lot, and sometimes hardly at all. Every extra dollar buys less than the last. You can't spend more until next year, so keep something for a bad season: salaries and running costs come out of what the season earns."), over, el("div", { class: "actions" }, go)));
+  const columns = [{ label: "On" }, { label: "Now" }, { label: "Dollars" }, { label: "Buys" }];
+  for (const t of s.teams) show(el("section", { class: "panel" }, el("h2", {}, t.name),
+    el("p", { class: "muted" }, t.series + (t.spec ? ". A spec series: every team races the same car, so there's nothing to build." : ".") + " Facilities grow slowly and help this team's drivers improve every year."),
+    table(columns, t.areas.map(a => { const i = entry({ team: t.id, area: a.code }, t.scale, a.name + " for " + t.name); return el("tr", {}, el("td", {}, a.name), el("td", {}, stars(a.stars), " ", changeMark(a.change)), el("td", {}, i.box), el("td", {}, i.about)); }))));
+  const picks = [];
+  for (const p of s.powertrains) {
+    const i = entry({ series: p.seriesId }, p.scale, "Powertrain for " + p.series), about = el("p", { class: "muted" });
+    const finished = t => [teamA(t.id, t.name), t.position ? " (" + ordinal(t.position) + " last season)" : ""];
+    const pick = el("select", {}, el("option", { value: "own" }, p.own ? "Keep building your own" : "Build your own"), p.suppliers.map(x => el("option", { value: x.id }, (p.supplierId === x.id ? "Keep buying: " : "Buy: ") + x.name)));
+    pick.value = p.own ? "own" : String(p.supplierId);
+    const describe = () => {
+      const own = pick.value === "own", x = p.suppliers.find(y => String(y.id) === pick.value);
+      i.box.disabled = !own; if (!own) i.box.value = "";
+      fill(about, own ? ["Costs ", money(p.cost), " a season. The series pays you ", money(p.payment), " and each customer ", money(p.price), ".", ...(p.own ? (p.customers.length ? [" Customers: ", ...p.customers.flatMap((t, n) => [n ? ", " : "", teamA(t.id, t.name)]), "."] : [" You have no customers."]) : [" A first one can turn out better or worse than average."])]
+        : ["Costs ", money(p.price), " a season. ", ...(x.teams.length ? ["Used by ", ...x.teams.flatMap((t, n) => [n ? ", " : "", ...finished(t)]), "."] : ["Nobody uses it now."]), p.own ? " You'd stop building yours, and its customers would go elsewhere." : ""]);
+      update();
+    };
+    pick.addEventListener("change", describe);
+    picks.push({ series: p.seriesId, pick, i });
+    show(el("section", { class: "panel" }, el("h2", {}, "Powertrain · " + p.series), p.own ? el("p", {}, "Yours: ", stars(p.own.stars), " ", changeMark(p.own.change)) : null,
+      el("div", { class: "form" }, field("Powertrain", pick), field("Spend on improving it", i.box), i.about), about));
+    describe();
+  }
+  update();
+  go.addEventListener("click", () => act(go, async () => {
+    if (!total() && !confirm("Spend nothing this year? The other teams will.")) return;
+    const teams = {}, powertrains = {};
+    for (const i of inputs) if (i.team !== undefined && value(i)) (teams[i.team] ??= {})[i.area] = value(i);
+    for (const p of picks) powertrains[p.series] = { supplierId: p.pick.value === "own" ? null : Number(p.pick.value), amount: p.pick.value === "own" ? value(p.i) : 0 };
+    await api("/player/spend", { teams, powertrains });
+    window.scrollTo(0, 0);
+    await render();
+  }));
+}
+async function renderEngineerPicks() {
+  offseasonHeader("Race engineers", "the race seats are filled.");
+  const e = await api("/player/engineers");
+  show(carryOnPanel("Your engineers", "Hire for any car without one. Your staff fill whatever you leave."));
+  const link = x => engineerChip(x);
+  for (const t of e.teams) {
+    show(el("section", { class: "panel" }, el("h2", {}, t.name),
+      t.engineers.length ? el("ul", { class: "list" }, t.engineers.map(x => {
+        const go = x.mayGo ? el("button", { type: "button", class: "small ghost" }, "Let go") : null;
+        if (go) go.addEventListener("click", () => { if (confirm("Let " + x.name + " go?")) act(go, async () => { await api("/player/engineer-let-go", { engineerId: x.id }); await render(); }); });
+        return el("li", {}, el("span", {}, link(x), " ", stars(x.stars), el("span", { class: "muted" }, " · " + x.age + ", until " + x.until + ", "), money(x.salary), " a season", x.with ? [" · with ", driverChip(x.with)] : null), go);
+      })) : el("p", { class: "muted" }, "Nobody under contract."),
+      t.open > 0 ? [el("h3", {}, t.open + (t.open === 1 ? " car needs an engineer" : " cars need engineers")), el("p", { class: "muted" }, "The best engineers hold out for better teams, but pay can change their mind. One who turns you down won't listen again this year. You have ", money(e.budget), " now."),
+        table([{ label: "Engineer" }, { label: "Age", num: true }, { label: "Skill", number: true }, { label: "Last worked with" }, { label: "Asks", num: true }, { label: "Salary and contract", fixed: true }, { label: "At that pay" }], t.candidates.map(x => {
+          const years = el("select", { "aria-label": "Contract length" }, Array.from({ length: e.longest }, (q, i) => el("option", { value: i + 1 }, i + 1 + (i ? " seasons" : " season"))));
+          const go = el("button", { type: "button", class: "small" }, "Hire");
+          go.addEventListener("click", () => act(go, async () => { const r = await api("/player/engineer-hire", { engineerId: x.id, teamId: t.id, seasons: Number(years.value), salary: Math.round(Number(pay.value)) }); toast(x.name + (r.accepted ? " signs" : " turns you down")); await render(); }));
+          const pay = numberInput(x.ask, { min: x.least, max: x.most, step: 100, "aria-label": "Salary for " + x.name }), mood = el("span", {}, x.mood);
+          pay.addEventListener("change", async () => { try { mood.textContent = (await api("/player/engineer-mood", { engineerId: x.id, teamId: t.id, salary: Math.round(Number(pay.value)) })).mood; } catch (err) { toast(err.message); } });
+          return el("tr", {}, el("td", {}, link(x)), el("td", { class: "num" }, x.age), el("td", {}, stars(x.stars)), el("td", {}, x.with ? driverChip(x.with) : "–"), el("td", { class: "num" }, money(x.ask)), el("td", {}, pay, " ", years, " ", go), el("td", {}, mood));
+        }), { sort: true })] : null));
+  }
+}
+
+// Money and style: only while the offseason waits for the player
+function ownerDecisions(p) {
+  if (!p.own.atPause) return el("section", { class: "panel" }, el("h2", {}, "Decisions"), el("p", { class: "muted" }, "You can move money, change your management style and found teams in the offseason."));
+  const amount = numberInput("", { min: 1, step: 1000, placeholder: "Dollars" });
+  const put = el("button", { type: "button" }, "Put in"), out = el("button", { type: "button", class: "ghost", disabled: !p.own.mostOut }, "Take out");
+  const move = (button, sign) => button.addEventListener("click", () => act(button, async () => { const n = Math.round(Number(amount.value)); if (!(n > 0)) throw new Error("Enter an amount"); await refresh(await api("/player/money", { amount: sign * n })); }));
+  move(put, 1); move(out, -1);
+  const style = styleSelect(p.styles, p.style), save = el("button", { type: "button" }, "Change style");
+  save.addEventListener("click", () => act(save, async () => { await refresh(await api("/player/style", { style: style.value })); toast("Management style changed"); }));
+  return el("section", { class: "panel" }, el("h2", {}, "Decisions"),
+    el("p", { class: "muted" }, "You have ", money(p.money), " of your own. You can put in any of it, and take out up to ", money(p.own.mostOut), ": half of last season's profit, and nothing while in debt."),
+    el("div", { class: "form" }, field("Amount", amount), put, out),
+    el("div", { class: "form" }, field("Management style", style), save));
+}
+
+// The organization owes too much: the player saves it or cuts a team
+async function renderTrouble() {
+  offseasonHeader("Trouble", "your organization owes more than it's allowed to.");
+  const p = await api("/player");
+  const least = p.own.cutsBelow - p.own.balance;
+  const amount = numberInput(Math.min(p.money, -p.own.balance), { min: least, max: p.money, step: 1 });
+  const put = el("button", { type: "button", disabled: p.money < least }, "Put in money");
+  put.addEventListener("click", () => act(put, async () => refresh(await api("/player/money", { amount: Math.round(Number(amount.value)) }))));
+  show(el("div", { class: "stats" }, stat("Balance", money(p.own.balance)), stat("Limit", money(p.own.cutsBelow)), stat("Your own money", money(p.money))),
+    el("section", { class: "panel flag" }, el("h2", {}, "Save it"), el("p", { class: "muted" }, p.money < least ? "You'd need at least " + moneyText(least) + " of your own, and you don't have it." : "At least " + moneyText(least) + " keeps every team."),
+      p.money < least ? null : el("div", { class: "form" }, field("Amount", amount), put)),
+    el("section", { class: "panel" }, el("h2", {}, "Or cut a team"), el("p", { class: "muted" }, p.own.teams.length === 1 ? "It's your last one, so the organization would close." : "Its drivers become free agents."),
+      el("ul", { class: "list" }, p.own.teams.map(t => {
+        const cut = el("button", { type: "button", class: "small ghost" }, "Cut");
+        cut.addEventListener("click", () => { if (confirm("Cut " + t.name + "? This can't be undone.")) act(cut, async () => refresh(await api("/player/cut", { teamId: t.id }))); });
+        return el("li", {}, el("span", {}, teamChip(t), el("span", { class: "muted" }, " " + t.series + (t.position ? ", " + ordinal(t.position) : "")), t.net != null ? [" · last season ", money(t.net, true)] : null), cut);
+      }))), sellingPanel(p), retiringPanel(p, await nationalities()));
+}
+
+// The player's offseason pause, before new teams join
+async function renderOwnOffseason() {
+  offseasonHeader("Your offseason", "finances are settled, ratings have changed, retirements and cuts are done.");
+  const champions = await championsPanel().catch(() => null);
+  if (champions) show(champions);
+  const p = await api("/player");
+  const go = el("button", { type: "button", disabled: p.retiring.must }, "Continue to next season");
+  go.addEventListener("click", () => {
+    if (p.mayFound && !confirm("You don't have an organization. Wait another year?")) return;
+    act(go, async () => { view.tab = "standings"; refresh(await api("/offseason/finish-additions", {})); });
+  });
+  show(el("section", { class: "panel flag" }, el("h2", {}, p.own ? "When you're ready" : p.retired ? "You've retired" : "You need an organization"),
+    p.retiring.must ? el("p", {}, "You've reached the age limit. Retire below to continue.") : null,
+    el("p", { class: "muted" }, p.own ? p.own.areas.some(a => a.yours) ? "The offseason stops again for the decisions you make yourself. Your staff handle the rest, in the way your management style says." : "Your staff re-sign drivers, recruit for the academy and fill your seats, in the way your management style says." : p.retired ? "The universe goes on without you, and you can keep watching." : "Get one below, or wait a year."), el("div", { class: "actions" }, go)));
+  if (p.own) show(await votesPanel(), el("section", { class: "panel" }, el("h2", {}, "Teams"), ownTeams(p.own)), ownerDecisions(p), await foundAnotherPanel(p), areasPanel(p), sellingPanel(p), retiringPanel(p, await nationalities()));
+  else show(...await gettingPanels(next => refresh(next)), await votesPanel());
+  show(await addTracksPanel(), latestPanel(), seriesPanel());
+}
+
+// Adding tracks is all that's left of the commissioner's job
+function randomTracks(done) {
+  const count = numberInput(5, { min: 1, max: 20 }), add = el("button", { type: "button", class: "ghost" }, "Add random tracks");
+  add.addEventListener("click", () => act(add, async () => { const next = await api("/universe/random-tracks", { count: Number(count.value) }); toast("Tracks added"); done(next); }));
+  return el("div", { class: "actions", style: "grid-column:1/-1" }, field("How many", count), add);
+}
+async function addTracksPanel() {
+  const nations = await nationalities();
+  const name = el("input", { maxlength: 60, placeholder: "Lakeside Park" }), country = el("select", {}, options(nations, n => n.code));
+  const type = el("select", {}, ["ROAD", "STREET", "OVAL"].map(t => el("option", { value: t }, t.toLowerCase()))), length = numberInput(4.5, { step: 0.001, min: 0.1 });
+  const kind = disciplineSelect(TRACK_DISCIPLINES, "CAR"), add = el("button", { type: "button" }, "Add track");
+  add.addEventListener("click", () => act(add, async () => {
+    await api("/universe/track", { discipline: kind.value, name: name.value.trim(), country: country.value, type: type.value, lengthMetres: Math.round(Number(length.value) * 1000) });
+    toast(name.value.trim() + " added"); name.value = "";
+  }));
+  return el("section", { class: "panel" }, el("h2", {}, "Add tracks"), el("p", { class: "muted" }, "A new track isn't raced until a series puts it on its calendar."),
+    el("div", { class: "form" }, field("Name", name), field("Country", country), field("Type", type), field("Length (km)", length), field("Built for", kind), add, randomTracks(() => {})));
 }
 
 // ------------------------------------------------------------------ building a universe
@@ -917,6 +1671,8 @@ async function structurePanels(universe, onChange) {
   const [rKind, rValue, rLength] = lengthInputs("DISTANCE", 300000);
   const rStages = numberInput(1, { min: 1, max: 25 });
   const [rSpecCars, rSpecShare, rSpec] = specInputs(null);
+  const rPower = powertrainSelect(false);
+  const rPits = pitSelect(false), rSafety = pitSelect(true), [rTyreFields, rTyres] = tyreInputs(universe, null, rPits);
   const rDiscipline = disciplineSelect(SERIES_DISCIPLINES, "CAR");
   const seriesPanel = el("section", { class: "panel" }, el("h2", {}, "Series"),
     el("p", { class: "muted" }, "Tier 1 is the top of its pyramid; each lower tier needs the one above it."),
@@ -933,8 +1689,8 @@ async function structurePanels(universe, onChange) {
     })),
     universe.pyramids.length && universe.scoringSystems.length
       ? el("div", { class: "form" }, field("Name", rName), field("Pyramid", rPyramid), field("Tier", rTier), field("Cars per team", rCars),
-          field("Minimum teams", rMin), field("Maximum teams", rMax), field(universe.setup ? "Scoring" : "Scoring (can change with the calendars)", rScoring), field("Race length", rKind), field("Length", rValue), field("Stages (1 = none)", rStages), field("Races", rDiscipline), rSpecCars, rSpecShare,
-          submit("Add series", "/universe/series", () => ({ discipline: rDiscipline.value, name: rName.value.trim(), pyramidId: Number(rPyramid.value), tier: Number(rTier.value), carsPerTeam: Number(rCars.value),
+          field("Minimum teams", rMin), field("Maximum teams", rMax), field(universe.setup ? "Scoring" : "Scoring (can change with the calendars)", rScoring), field("Race length", rKind), field("Length", rValue), field("Stages (1 = none)", rStages), field("Races", rDiscipline), field("Powertrains", rPower), field("Pit stops", rPits), rTyreFields, field("Safety cars", rSafety), rSpecCars, rSpecShare,
+          submit("Add series", "/universe/series", () => ({ discipline: rDiscipline.value, electric: !!rPower.value, pitStops: !!rPits.value, ...rTyres(), safetyCars: !!rSafety.value, name: rName.value.trim(), pyramidId: Number(rPyramid.value), tier: Number(rTier.value), carsPerTeam: Number(rCars.value),
             minTeams: Number(rMin.value), maxTeams: Number(rMax.value), scoringSystemId: Number(rScoring.value), stages: Number(rStages.value), specPercent: rSpec(), ...rLength() })))
       : el("p", { class: "muted" }, "Add a pyramid and a scoring system first."),
     classForm(universe, submit));
@@ -949,6 +1705,7 @@ async function structurePanels(universe, onChange) {
     el("div", { class: "cal" }, universe.tracks.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.country), t.name, trackTag(t.type), disciplineTag(t.discipline)), el("span", { class: "muted" }, (t.lengthMetres / 1000).toFixed(3) + " km")))),
     el("p", { class: "muted" }, "Car series race on circuits, kart series on kart tracks, and motorbike series on motorbike tracks or circuits."),
     el("div", { class: "form", style: "margin-top:12px" }, field("Name", tName), field("Country", tCountry), field("Type", tType), field("Length (km)", tLength), field("Built for", tKind),
+      randomTracks(onChange),
       submit("Add track", "/universe/track", () => ({ discipline: tKind.value, name: tName.value.trim(), country: tCountry.value, type: tType.value, lengthMetres: Math.round(Number(tLength.value) * 1000) }))),
     universe.canEditTracks ? trackEditor(universe.tracks, nations, true, next => {
       if (setupDraft)   // a removed track leaves the first season's draft, with its races' lengths, weeks, guests and names
@@ -1021,7 +1778,55 @@ function specInputs(current) {
   sync();
   return [field("Cars", cars), shareField, () => cars.value ? Math.max(0, Math.min(100, Math.round(Number(share.value)))) : null];
 }
-const specText = s => s.specPercent != null ? " · spec (" + s.specPercent + "% team)" : "";
+// 2.0: the kind of powertrain a series races
+function powertrainSelect(electric) {
+  const select = el("select", {}, el("option", { value: "" }, "Combustion"), el("option", { value: "electric" }, "Electric"));
+  select.value = electric ? "electric" : "";
+  return select;
+}
+// 2.0: yes or no: pit stops (the game finds a tyre supplier) and safety cars
+function pitSelect(on) {
+  const select = el("select", {}, el("option", { value: "" }, "No"), el("option", { value: "yes" }, "Yes"));
+  select.value = on ? "yes" : "";
+  return select;
+}
+const dryText = n => n + (n === 1 ? " dry tyre" : " dry tyres");
+// Who supplies a series' tyres: the one it has, the game's choice, one already in the game, or a
+// new one with 1 to 7 dry tyres. Shown only with pit stops on. s: null for a new series.
+function tyreInputs(universe, s, pits) {
+  const now = s && s.pitStops ? s.tyreSupplier : null;
+  const who = el("select", {}, el("option", { value: "" }, now ? "Keep " + now + " (" + dryText(s.dryTyres) + ")" : "Game's choice"), el("option", { value: "new" }, "A new supplier"),
+    universe.tyreSuppliers.filter(t => t.name !== now).map(t => el("option", { value: "=" + t.name }, t.name + " (" + dryText(t.dryTyres) + ")")));
+  const count = el("select", {}, el("option", { value: "0" }, "Game's choice"), [1, 2, 3, 4, 5, 6, 7].map(n => el("option", { value: n }, n)));
+  const whoField = field("Tyre supplier", who), countField = field("Dry tyres", count), rule = pitSelect(s && s.pitStops ? s.twoTyreTypes : true),   // on when pit stops are switched on
+    ruleField = field("Must use two tyre types", rule), box = el("div", { class: "tyre-fields" }, whoField, countField, ruleField);
+  // With one dry tyre there's nothing to switch to
+  const dry = () => who.value === "" ? now ? s.dryTyres : null : who.value === "new" ? Number(count.value) : universe.tyreSuppliers.find(t => t.name === who.value.slice(1)).dryTyres;
+  const draw = () => { box.hidden = !pits.value; countField.hidden = who.value !== "new"; ruleField.hidden = dry() === 1; };
+  pits.addEventListener("change", draw);
+  who.addEventListener("change", draw);
+  count.addEventListener("change", draw);
+  draw();
+  return [box, () => !pits.value ? {} : { twoTyreTypes: !!rule.value && dry() !== 1, ...(!who.value ? {} : who.value === "new" ? { newTyres: Number(count.value) } : { tyreSupplier: who.value.slice(1) }) }];
+}
+// 2.0: a race's weather, safety cars and red flags
+const SKY = { DRY: "dry", DAMP: "damp", WET: "wet" };
+const laps = (from, to) => from === to ? "lap " + from : "laps " + from + "–" + to;
+function conditionsLine(c) {
+  const weather = c.weather.map((s, i) => i === 0 ? SKY[s.sky][0].toUpperCase() + SKY[s.sky].slice(1) : SKY[s.sky] + " from lap " + s.from).join(", ");
+  return el("p", { class: "facts" }, fact("Weather", weather || (c.rainDelayed ? "Dry, after a rain delay" : "Dry")),
+    c.cautions.map(x => el("span", {}, x.red ? el("b", {}, "Red flag") : "Safety car", " " + (x.red ? "after lap " + x.from : laps(x.from, x.to)), x.cause ? [" (", driverA(x.cause.id, x.cause.name), ")"] : null)));
+}
+
+const tyreShort = name => ({ Hypersoft: "HS", Ultrasoft: "US", Supersoft: "SS", Superhard: "SH" })[name] || name[0];
+// The tyres a car ran, like S22 M30 (laps on each); stop times on hover
+const stintsCell = e => e.stints.length ? el("span", { title: e.stints.map(s => s.tyre + ", " + s.laps + (s.laps === 1 ? " lap" : " laps") + (s.stopMillis ? ", stop " + (s.stopMillis / 1000).toFixed(1) + "s" : "")).join("\n") },
+  e.stints.map(s => tyreShort(s.tyre) + s.laps).join(" ")) : "–";
+
+// Who builds a team's powertrain; null before 2.0 and in spec series
+const powertrainText = p => [p.own ? "Own" : p.maker ? orgA(p.maker.id, p.maker.name) : "Independent supplier", p.electric ? " (electric)" : null];
+
+const specText = s => (s.electric ? " · electric" : "") + (s.pitStops && s.hostSeriesId == null ? " · pit stops (" + s.tyreSupplier + " tyres" + (s.twoTyreTypes ? ", two types each" : "") + ")" : "") + (!s.safetyCars && s.hostSeriesId == null ? " · no safety cars" : "") + (s.specPercent != null ? " · spec (" + s.specPercent + "% team)" : "");
 const specTag = s => s && s.specPercent != null ? el("span", { class: "badge", title: "Spec series: every team races the same car" }, "Spec") : null;
 
 function classForm(universe, submit) {
@@ -1036,15 +1841,16 @@ function classForm(universe, submit) {
   const max = numberInput(12, { min: 1 });
   const pace = numberInput(10, { min: 0, max: 99, step: 0.1 });
   const [specCars, specShare, spec] = specInputs(null);
+  const power = powertrainSelect(false);
   const sync = () => { hostClassLabel.hidden = !!hosts.find(s => s.id === Number(host.value))?.className; };
   host.addEventListener("change", sync);
   sync();
   return el("div", {}, el("h3", {}, "Add a class"),
     el("p", { class: "muted" }, "A class races in its series' races with its own teams and title, like Hypercar and LMGT3 in one endurance race. It follows the series' calendar, race lengths, scoring and stages. Pace: how much slower its laps are."),
     el("div", { class: "form" }, field("Series", host), hostClassLabel, field("New class", name), field("Cars per team", cars),
-      field("Minimum teams", min), field("Maximum teams", max), field("Lap time slower by (%)", pace), specCars, specShare,
+      field("Minimum teams", min), field("Maximum teams", max), field("Lap time slower by (%)", pace), field("Powertrains", power), specCars, specShare,
       submit("Add class", "/universe/class", () => ({ hostSeriesId: Number(host.value), hostClassName: hostClass.value.trim() || null, className: name.value.trim(),
-        carsPerTeam: Number(cars.value), minTeams: Number(min.value), maxTeams: Number(max.value), paceOffsetPercent: Number(pace.value), specPercent: spec() }))));
+        carsPerTeam: Number(cars.value), minTeams: Number(min.value), maxTeams: Number(max.value), paceOffsetPercent: Number(pace.value), specPercent: spec(), electric: !!power.value }))));
 }
 
 // Renaming anything, and changing a series' settings, from next season on
@@ -1083,18 +1889,19 @@ function editPanel(universe, onChange) {
       const pace = numberInput(s.paceOffsetPercent, { min: 0, max: 99, step: 0.1 });
       const crew = numberInput(s.driversPerCar, { min: 1, max: 3 });
       const [specCars, specShare, spec] = specInputs(s.specPercent);
+      const power = powertrainSelect(s.electric);
       const save = el("button", { type: "button" }, "Save changes");
       save.addEventListener("click", () => {
         if (!universe.setup && Number(cars.value) * Number(crew.value) < s.carsPerTeam * s.driversPerCar
             && !confirm("Cut " + s.name + " to " + Number(cars.value) * Number(crew.value) + " seats per team? Each team keeps its best drivers; the others lose their seats and join the market.")) return;
         act(save, async () => {
           onChange(await api("/universe/edit-series", { seriesId: s.id, carsPerTeam: Number(cars.value), minTeams: Number(min.value), maxTeams: Number(max.value),
-            scoringSystemId: s.scoringSystemId, lengthKind: s.lengthKind, lengthValue: s.lengthValue, paceOffsetPercent: Number(pace.value), driversPerCar: Number(crew.value), specPercent: spec() }));
+            scoringSystemId: s.scoringSystemId, lengthKind: s.lengthKind, lengthValue: s.lengthValue, paceOffsetPercent: Number(pace.value), driversPerCar: Number(crew.value), specPercent: spec(), electric: !!power.value }));
           toast(s.name + " updated");
         });
       });
       return fill(settings, el("p", { class: "muted", style: "grid-column:1/-1" }, "A class: its calendar, race lengths, scoring and stages follow its series."),
-        field("Cars per team", cars), field("Drivers per car", crew), field("Minimum teams", min), field("Maximum teams", max), field("Lap time slower by (%)", pace), specCars, specShare, save);
+        field("Cars per team", cars), field("Drivers per car", crew), field("Minimum teams", min), field("Maximum teams", max), field("Lap time slower by (%)", pace), field("Powertrains", power), specCars, specShare, save);
     }
     const cars = numberInput(s.carsPerTeam, { min: 1 });
     const min = numberInput(s.minTeams, { min: universe.minTeamsFloor });
@@ -1107,19 +1914,21 @@ function editPanel(universe, onChange) {
     const [playoffFields, playoffs] = playoffInputs(s.playoffs, universe.playoffPreset);
     const [specCars, specShare, spec] = specInputs(s.specPercent);
     const races = disciplineSelect(SERIES_DISCIPLINES, s.discipline);
+    const power = powertrainSelect(s.electric);
+    const pits = pitSelect(s.pitStops), safety = pitSelect(s.safetyCars), [tyreFields, tyres] = tyreInputs(universe, s, pits);
     const save = el("button", { type: "button" }, "Save changes");
     save.addEventListener("click", () => {
       if (!universe.setup && Number(cars.value) * Number(crew.value) < s.carsPerTeam * s.driversPerCar
           && !confirm("Cut " + s.name + " to " + Number(cars.value) * Number(crew.value) + " seats per team? Each team keeps its best drivers; the others lose their seats and join the market.")) return;
       act(save, async () => {
         onChange(await api("/universe/edit-series", { seriesId: s.id, discipline: races.value, carsPerTeam: Number(cars.value), minTeams: Number(min.value), maxTeams: Number(max.value),
-          scoringSystemId: Number(scoringSelect.value), stages: Number(stages.value), driversPerCar: Number(crew.value), playoffs: playoffs(), specPercent: spec(), ...length() }));
+          scoringSystemId: Number(scoringSelect.value), stages: Number(stages.value), driversPerCar: Number(crew.value), playoffs: playoffs(), specPercent: spec(), electric: !!power.value, pitStops: !!pits.value, ...tyres(), safetyCars: !!safety.value, ...length() }));
         toast(s.name + " updated");
       });
     });
     fill(settings, field("Cars per team", cars), field("Minimum teams", min), field("Maximum teams", max), universe.setup ? field("Scoring", scoringSelect) : null,   // 1.3.1: with the calendars in the offseason
      
-      field("Race length", kindSelect), field("Length", value), field("Stages (1 = none)", stages), field("Drivers per car", crew), field("Races", races), specCars, specShare, playoffFields, save);
+      field("Race length", kindSelect), field("Length", value), field("Stages (1 = none)", stages), field("Drivers per car", crew), field("Races", races), field("Powertrains", power), field("Pit stops", pits), tyreFields, field("Safety cars", safety), specCars, specShare, playoffFields, save);
   };
   which.addEventListener("change", drawSettings);
   drawSettings();
@@ -1139,7 +1948,7 @@ let setupDraft = null;
 
 async function renderSetup(universe) {
   universe = universe || await api("/universe");
-  const rerender = next => { fill(app); renderSetup(next); refreshHeaderOnly(); };
+  const rerender = next => { if (state.player) return refresh(); fill(app); renderSetup(next); refreshHeaderOnly(); };
   const nations = await nationalities();
   show(el("h1", {}, "Build your universe"),
     el("p", { class: "sub" }, "Lay out the pyramids and series, add tracks and teams, then generate the drivers. Series and teams can be removed until the drivers are generated; other additions are permanent, so take a moment over each one."));
@@ -1229,15 +2038,19 @@ async function renderSetup(universe) {
       copyForm));
   }
 
+  // 2.0: the player founds theirs before the drivers arrive
+  const homeless = state.player && !state.player.organization;
+  if (state.player && universe.series.length) show(...(homeless ? await gettingPanels(() => refresh()) : [ownPanel()]));
+
   // Drivers
-  const generate = el("button", { type: "button", disabled: !universe.canGenerateDrivers }, "Generate drivers and fill the grids");
+  const generate = el("button", { type: "button", disabled: !universe.canGenerateDrivers || homeless }, "Generate drivers and fill the grids");
   generate.addEventListener("click", () => act(generate, async () => {
     if (!confirm("Generate the drivers? After this, the universe's structure and teams are fixed until the first offseason.")) return;
     rerender(await api("/setup/generate-drivers", {}));
   }));
   show(el("section", { class: "panel flag" }, el("h2", {}, "Drivers"),
     universe.drivers ? el("p", {}, universe.drivers + " drivers generated; every race seat and reserve place the market could fill is signed.")
-      : el("p", { class: "muted" }, universe.canGenerateDrivers ? "Ready: enough drivers for every seat, reserve place and a few spare, signed by the market."
+      : el("p", { class: "muted" }, homeless ? "Found your organization first." : universe.canGenerateDrivers ? "Ready: enough drivers for every seat, reserve place and a few spare, signed by the market."
           : "Every series needs its minimum number of teams, and the universe needs at least one track."),
     universe.drivers ? null : generate));
   const addOne = addDriverPanel(universe, nations, rerender);
@@ -1349,6 +2162,95 @@ async function pointsChart(seriesId, year) {
     lineChart({ labels: data.races, series: data.lines.map(l => ({ name: l.code + " " + l.name, values: l.points })), format: v => v + " pts" }));
 }
 
+// 2.0: every car's place after each lap. The first five home have their colours, any other car can
+// be picked out, and the rest stay grey. Rain, safety cars and red flags are shaded behind.
+function lapChart(data, followed) {
+  const cars = data.cars.filter(c => c.positions.length), laps = data.laps;
+  const width = 760, left = 34, right = 58, top = 10, bottom = 26, row = 15;
+  const places = Math.max(...cars.flatMap(c => c.positions)), height = top + bottom + Math.max(8, places - 1) * row;
+  const x = lap => left + lap * (width - left - right) / laps, y = p => top + (p - 1) * (height - top - bottom) / Math.max(1, places - 1);
+  const colour = c => { const i = cars.indexOf(c); return c.driverId === followed ? "var(--text)" : i < 5 ? `var(--series-${i + 1})` : null; };
+  const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": "Every car's position after each lap" });
+  const band = (cls, from, to) => svgEl("rect", { class: cls, x: x(from), y: top - 6, width: Math.max(2, x(to) - x(from)), height: height - top - bottom + 12 });
+  const wx = data.conditions.weather;
+  wx.forEach((s, i) => { if (s.sky !== "DRY") svg.append(band("rain " + s.sky.toLowerCase(), s.from - 1, i + 1 < wx.length ? wx[i + 1].from - 1 : laps)); });
+  for (const c of data.conditions.cautions) svg.append(band(c.red ? "redflag" : "caution", c.from - 1, c.to));
+  const grid = svgEl("g", { class: "grid" }), axis = svgEl("g", { class: "axis" });
+  for (let p = 1; p <= places; p = p === 1 ? 5 : p + 5) {
+    grid.append(svgEl("line", { x1: left, x2: width - right, y1: y(p), y2: y(p) }));
+    axis.append(svgEl("text", { x: left - 8, y: y(p) + 4, "text-anchor": "end" }, p));
+  }
+  niceTicks(0, laps, 7).filter(t => Number.isInteger(t) && t <= laps).forEach(t => axis.append(svgEl("text", { x: x(t), y: height - 6, "text-anchor": "middle" }, t || "Grid")));
+  data.stageEnds.forEach(lap => grid.append(svgEl("line", { class: "stage", x1: x(lap), x2: x(lap), y1: top, y2: height - bottom })));
+  svg.append(grid, axis);
+  const shown = cars.filter(colour), lines = svgEl("g", { class: "series" });
+  for (const c of [...cars.filter(c => !colour(c)), ...shown.slice().reverse()]) {
+    const own = colour(c), last = c.positions.length - 1, end = c.positions[last];
+    lines.append(svgEl("path", { class: own ? c.driverId === followed ? "followed" : "" : "other", d: c.positions.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p).toFixed(1)).join(" "), ...(own ? { stroke: own } : {}) }));
+    if (own) for (const stop of c.stops || []) if (stop.after) lines.append(svgEl("circle", { class: "stop", cx: x(stop.lap), cy: y(stop.after), r: 3, fill: own }));
+    if (last === laps) axis.append(svgEl("text", { class: own ? "strong" : "", x: x(laps) + 8, y: y(end) + 4 }, c.code));
+    else if (own) axis.append(svgEl("text", { class: "strong", x: x(last) + 4, y: y(end) + 4 }, "✕ " + c.code));
+  }
+  svg.append(lines);
+  const cross = svgEl("line", { class: "cross", y1: top, y2: height - bottom, visibility: "hidden" });
+  const tip = el("div", { class: "tip", hidden: true });
+  const hit = svgEl("rect", { x: left, y: 0, width: width - left - right, height: height - bottom, fill: "transparent" });
+  svg.append(cross, hit);
+  hit.addEventListener("mousemove", event => {
+    const box = svg.getBoundingClientRect();
+    const lap = Math.max(0, Math.min(laps, Math.round(((event.clientX - box.left) * width / box.width - left) / ((width - left - right) / laps))));
+    cross.setAttribute("x1", x(lap)); cross.setAttribute("x2", x(lap)); cross.setAttribute("visibility", "visible");
+    const order = cars.filter(c => c.positions[lap]).sort((a, b) => a.positions[lap] - b.positions[lap]);
+    const flagNow = data.conditions.cautions.find(c => c.from <= lap && lap <= c.to), sky = wx.filter(s => s.from <= Math.max(1, lap)).pop();
+    fill(tip, el("b", {}, lap ? "After lap " + lap : "On the grid"), [flagNow ? flagNow.red ? "Red flag" : "Safety car" : null, sky && sky.sky !== "DRY" ? SKY[sky.sky] + " track" : null].filter(Boolean).map(t => el("div", { class: "muted" }, t)),
+      ...order.filter((c, i) => i < 5 || c.driverId === followed).map(c => el("div", {}, el("span", {}, colour(c) ? el("i", { style: "display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle;background:" + colour(c) }) : null, c.name), el("span", {}, "P" + c.positions[lap]))));
+    tip.hidden = false;
+    const at = x(lap) * box.width / width;
+    tip.style.left = Math.max(0, at + 12 + tip.offsetWidth > box.width ? at - 12 - tip.offsetWidth : at + 12) + "px";
+    tip.style.top = "4px";
+  });
+  hit.addEventListener("mouseleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); });
+  const key = (cls, text) => el("span", {}, el("i", { class: "swatch " + cls }), text);
+  return el("div", {}, el("div", { class: "chart laps" }, svg, tip), el("div", { class: "legend" },
+    shown.map(c => el("span", {}, el("i", { style: "background:" + colour(c) }), c.name)),
+    data.tyreSupplier != null ? el("span", {}, "● Pit stop") : null, wx.length ? key("rain", "Rain") : null,
+    data.conditions.cautions.some(c => !c.red) ? key("caution", "Safety car") : null, data.conditions.cautions.some(c => c.red) ? key("redflag", "Red flag") : null,
+    data.stageEnds.length ? el("span", {}, "┆ Stage end") : null));
+}
+
+// 2.0: a race's story: the moments that decided it, every car lap by lap, who led, and the stops
+async function renderRace(id) {
+  const data = await api("/race?id=" + id);
+  const winner = data.cars.find(c => c.position === 1 && c.timeMillis != null), ran = data.cars.filter(c => c.positions.length), pitted = data.tyreSupplier != null;
+  const leaders = data.cars.filter(c => c.led).sort((a, b) => b.led - a.led);
+  const lapsText = n => n + (n === 1 ? " lap" : " laps");
+  const moment = m => el("li", {}, el("span", { class: "lap" }, m.lap === 0 ? "Start" : m.kind === "flag" ? "Finish" : "Lap " + m.lap),
+    el("span", { class: "moment " + m.kind }, m.text.map(t => typeof t === "string" ? t : driverA(t.id, t.name))));
+  const chart = el("div", {});
+  const follow = el("select", { "aria-label": "Pick out a driver" }, el("option", { value: "" }, "Nobody"), ran.map(c => el("option", { value: c.driverId }, c.name)));
+  const draw = () => fill(chart, lapChart(data, follow.value ? Number(follow.value) : null));
+  follow.addEventListener("change", draw);
+  if (ran.length) draw();
+  const stopText = s => el("span", { class: "chip", title: (s.millis == null ? "Changed under the red flag" : (s.millis / 1000).toFixed(1) + " s") + (s.before && s.after ? " · P" + s.before + " → P" + s.after : "") },
+    "Lap " + s.lap + " " + tyreShort(s.tyre), s.before && s.after && s.before !== s.after ? el("span", { class: "gain " + (s.after < s.before ? "up" : "down") }, (s.after < s.before ? " ▲" : " ▼") + Math.abs(s.after - s.before)) : null);
+  show(
+    el("p", { class: "crumb" }, data.series + " › " + data.year + " · week " + data.week),
+    el("h1", {}, flag(data.country), data.raceName || data.track),
+    el("p", { class: "facts" }, data.raceName ? el("span", {}, trackA(data.trackId, data.track)) : null, trackTag(data.trackType), fact("Laps", data.laps), fact("Tyres", data.tyreSupplier),
+      leaders.length ? fact("Lead changes", data.leads.length - 1) : null, leaders.length ? fact("Leaders", leaders.length) : null),
+    conditionsLine(data.conditions),
+    el("section", { class: "panel flag" }, el("h2", {}, "Key moments"), el("ul", { class: "moments" }, data.moments.map(moment))),
+    ran.length ? el("section", { class: "panel" }, el("h2", {}, "Lap by lap"), el("div", { class: "actions" }, field("Pick out a driver", follow)), chart) : null,
+    leaders.length ? el("section", { class: "panel" }, el("h2", {}, "Laps led"),
+      table([{ label: "Driver" }, { label: "Laps led", num: true }, { label: "When" }], leaders.map(c => el("tr", {}, el("td", {}, crewCell(c)), el("td", { class: "num pts" }, c.led),
+        el("td", { class: "muted" }, data.leads.filter(l => l.driver.id === c.driverId).map(l => l.from === l.to ? l.from : l.from + "–" + l.to).join(", ")))))) : null,
+    el("section", { class: "panel" }, el("h2", {}, pitted ? "Result and pit stops" : "Result"),
+      table([{ label: "Pos" }, { label: "Driver" }, { label: "Team" }, { label: "Grid", num: true }, { label: "Time / status" }, ...(pitted ? [{ label: "Started on" }, { label: "Stops" }, { label: "In the pits", num: true }] : [])],
+        data.cars.map(c => el("tr", { class: posClass(c.position) }, el("td", { class: "pos" }, c.position ?? "–"), el("td", {}, crewCell(c)), el("td", { class: "muted" }, teamA(c.teamId, c.team)), el("td", { class: "num" }, c.grid ?? "–"),
+          el("td", {}, timeText(c, winner)), ...(pitted ? [el("td", {}, c.stints.length ? c.stints[0].tyre : "–"), el("td", {}, c.stops && c.stops.length ? el("div", { class: "chips" }, c.stops.map(stopText)) : "–"),
+            el("td", { class: "num" }, c.pitMillis ? (c.pitMillis / 1000).toFixed(1) + " s" : "–")] : []))))));
+}
+
 const moneyText = v => { const a = Math.abs(v); return (v < 0 ? "−" : "") + "$" + (a >= 1e6 ? (a / 1e6).toFixed(1) + "M" : a >= 1e3 ? Math.round(a / 1e3) + "k" : a); };
 
 // ------------------------------------------------------------------ browsing
@@ -1371,11 +2273,12 @@ async function renderDrivers() {
     }));
     const rows = await api("/drivers?filter=" + view.driverFilter + "&q=" + encodeURIComponent(search.value));
     fill(body, el("p", { class: "muted" }, rows.length + (rows.length === 1 ? " driver" : " drivers")),
-      table([{ label: "No.", number: true, up: true }, { label: "Driver" }, { label: "Age", num: true }, { label: "Seat" }, { label: "Academy" }, { label: "Wins", num: true }, { label: "Titles", num: true }],
+      table([{ label: "No.", number: true, up: true }, { label: "Driver" }, { label: "Age", num: true }, ...(state.player && view.driverFilter !== "retired" ? [{ label: "Now", number: true }, { label: "Potential", number: true }] : []), { label: "Seat" }, { label: "Academy" }, { label: "Wins", num: true }, { label: "Titles", num: true }],
         rows.map(d => el("tr", {},
           el("td", d.number == null ? {} : { "data-sort": d.number }, plate(d.number)),
           el("td", {}, flag(d.nationality), driverA(d.id, el("span", { class: "code" }, d.code), el("span", { class: "name" }, d.name))),
           el("td", { class: "num" }, d.age),
+          ...(d.stars ? [el("td", {}, stars(d.stars.now)), el("td", {}, stars(d.stars.potential))] : []),
           el("td", { class: "muted" }, d.team ? teamA(d.teamId, d.team) : d.role, d.series ? " · " + d.series : ""),
           el("td", { class: "muted" }, d.academy || ""),
           el("td", { class: "num" }, d.wins), el("td", { class: "num pts" }, d.titles || ""))), { sort: true, key: "drivers" }));
@@ -1395,14 +2298,19 @@ async function renderDriver(id) {
     el("p", { class: "facts" },
       fact("Code", d.code), fact("Nationality", d.nationalityName), fact(d.retired ? "Retired at" : "Age", d.age), fact("Born", d.born), fact("Debut", link("#/class/" + d.debut, d.debut)),
       fact("Retired", d.retired)),
+    d.stars ? el("p", { class: "facts" }, el("span", {}, "Now ", stars(d.stars.now)), el("span", {}, "Potential ", stars(d.stars.potential)),
+      el("span", { class: "muted" }, d.stars.own ? "Yours, so your scouts know them well" : "Your scouts' estimate")) : null,
     el("p", { class: "facts" },
       d.raceTeam ? el("span", {}, "Races for ", teamChip(d.raceTeam)) : (d.retired ? null : el("span", {}, el("b", {}, "Free agent"))),
       d.reserveTeam ? el("span", {}, "Reserve for ", teamChip(d.reserveTeam)) : null,
       d.enduranceTeam ? el("span", {}, "Endurance with ", teamChip(d.enduranceTeam)) : null,
+      d.engineer ? el("span", {}, "Race engineer ", engineerChip(d.engineer)) : null,
+      d.engineerCareer ? el("span", {}, link("#/engineer/" + d.engineerCareer.id, "Later a race engineer")) : null,
+      d.ownerCareer ? el("span", {}, link("#/owner/" + d.ownerCareer.id, "Later a team owner")) : null,
       d.academy ? el("span", {}, "Academy: ", orgA(d.academy.id, d.academy.name)) : null),
     d.inducted ? el("p", { class: "facts" }, el("span", { class: "tag purple" }, "Hall of Fame"), link("#/fame", "Inducted " + d.retired)) : null,
     el("div", { class: "stats" }, stat("Titles", s.titles), stat("Wins", s.wins), stat("Podiums", s.podiums), stat("Poles", s.poles),
-      stat("Fastest laps", s.fastestLaps), s.stageWins ? stat("Stage wins", s.stageWins) : null, stat("Starts", s.starts), stat("Points", s.points),
+      stat("Fastest laps", s.fastestLaps), s.stageWins ? stat("Stage wins", s.stageWins) : null, d.wetRecord.wins ? stat("Wins in the rain", d.wetRecord.wins + " of " + d.wetRecord.starts) : null, stat("Starts", s.starts), stat("Points", s.points),
       stat("Hall of Fame pts", el("span", { class: d.hallOfFamePoints >= d.hallOfFameThreshold ? "time-purple" : "" }, d.hallOfFamePoints + " / " + d.hallOfFameThreshold))),
     el("section", { class: "panel" }, el("h2", {}, "Seasons"),
       d.seasons.length ? table([{ label: "Year" }, { label: "Series" }, { label: "Team" }, { label: "Races", num: true }, { label: "Wins", num: true }, { label: "Pts", num: true }, { label: "Pos", num: true, up: true }],
@@ -1440,7 +2348,7 @@ async function renderTeams() {
       list.length ? table([{ label: "Team" }, { label: "Organization" }, { label: "Since", num: true, up: true }], list.map(t => el("tr", {}, el("td", {}, flag(t.nationality), teamA(t.id, t.name)),
         el("td", {}, orgA(t.organization.id, t.organization.name)), el("td", { class: "num" }, t.years.slice(0, -1)))), { sort: true }) : null);
   });
-  show(el("h1", {}, "Teams"), el("p", { class: "sub" }, link("#/orgs", "All organizations and their money →")), ...sections,
+  show(el("h1", {}, "Teams"), el("p", { class: "sub" }, link("#/orgs", "All organizations and their money →"), " ", link("#/owners", "Their owners →")), ...sections,
     folded.length ? el("section", { class: "panel" }, el("h2", {}, "Folded"),
       el("div", { class: "cal" }, folded.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.nationality), teamA(t.id, t.name), el("span", { class: "name" }, t.series)),
         el("span", { class: "muted", style: "flex:0" }, t.years + (t.shutDown ? " · shut down" : "")))))) : null);
@@ -1496,14 +2404,14 @@ async function renderTrack(id) {
       el("section", { class: "panel" }, el("h2", {}, "Races", el("span", { class: "badge" }, part.races)),
         rows.length ? table([{ label: "Season" }, { label: "Race" }, ...(several && !layout ? [{ label: "Layout" }] : []), { label: "Winner" }, { label: "Team" }, { label: "Pole" }, { label: "Laps", num: true }],
           rows.map(r => el("tr", {}, el("td", {}, r.year, el("span", { class: "muted" }, " · week " + r.week)),
-            el("td", {}, r.raceName || r.series, r.raceName ? el("span", { class: "name" }, r.series) : null),
+            el("td", {}, raceA(r.raceId, r.raceName || r.series), r.raceName ? el("span", { class: "name" }, r.series) : null),
             several && !layout ? el("td", { class: "muted" }, nameOf[r.layoutId]) : null,
             el("td", {}, r.winners ? r.winners.flatMap((d, i) => [i ? " / " : null, driverChip(d)]) : "–"),
             el("td", { class: "muted" }, r.team ? teamA(r.team.id, r.team.name) : "–"), el("td", {}, r.pole ? driverChip(r.pole) : "–"), el("td", { class: "num" }, r.laps))), { sort: true, limit: 50 })
           : el("p", { class: "muted" }, "No races here yet.")));
   };
   draw();
-  show(el("h1", {}, flag(data.country), data.name),
+  show(el("h1", {}, flag(data.country), data.name), el("p", { class: "facts" }, fact("Chance of rain", data.rainPercent + "%")),
     data.earlierNames.length ? el("p", { class: "sub" }, "Formerly " + [...data.earlierNames].reverse().map(n => n.name + " (to " + n.to + ")").join(", ")) : null, body);
 }
 
@@ -1515,58 +2423,175 @@ function formerly(names) {
 
 async function renderTeam(id) {
   const t = await api("/team?id=" + id);
+  const powered = t.seasons.some(r => r.powertrain);
   show(
     el("p", { class: "crumb" }, link("#/teams", "Teams"), " › " + t.pyramid + " › " + t.series),
     el("h1", {}, flag(t.nationality), t.name),
     formerly(t.formerNames),
     el("p", { class: "facts" }, el("span", {}, "Owned by ", orgA(t.organization.id, t.organization.name)), fact("Nationality", t.nationalityName),
-      fact("Tier", t.tier), fact("Since", t.firstSeason), fact(t.shutDown ? "Shut down" : "Folded", t.folded)),
+      fact("Tier", t.tier), fact("Since", t.firstSeason), fact(t.shutDown ? "Shut down" : "Folded", t.folded),
+      t.powertrain ? el("span", {}, "Powertrain ", el("b", {}, powertrainText(t.powertrain))) : null),
     el("div", { class: "grid" },
-      el("section", { class: "panel" }, el("h2", {}, "Drivers"), t.drivers.length ? el("div", { class: "chips" }, t.drivers.map(driverChip)) : el("p", { class: "muted" }, "None signed.")),
-      t.reserves.length ? el("section", { class: "panel" }, el("h2", {}, "Reserves"), el("div", { class: "chips" }, t.reserves.map(driverChip))) : null),
+      el("section", { class: "panel" }, el("h2", {}, "Drivers"), t.drivers.length ? el("div", { class: "chips" }, t.drivers.map(starChip)) : el("p", { class: "muted" }, "None signed.")),
+      t.engineers.length ? el("section", { class: "panel" }, el("h2", {}, "Race engineers"), el("ul", { class: "list" }, t.engineers.map(r => el("li", {}, engineerChip(r.engineer),
+        r.driver ? el("span", { class: "muted" }, "for ", driverA(r.driver.id, r.driver.name)) : null)))) : null,
+      t.reserves.length ? el("section", { class: "panel" }, el("h2", {}, "Reserves"), el("div", { class: "chips" }, t.reserves.map(starChip))) : null),
     el("section", { class: "panel" }, el("h2", {}, "Seasons"),
-      t.seasons.length ? table([{ label: "Year" }, { label: "Drivers" }, { label: "Wins", num: true }, { label: "Pts", num: true }, { label: "Pos", num: true }],
+      t.seasons.length ? table([{ label: "Year" }, { label: "Drivers" }, ...(powered ? [{ label: "Powertrain" }] : []), { label: "Wins", num: true }, { label: "Pts", num: true }, { label: "Pos", num: true }],
         [...t.seasons].reverse().map(r => el("tr", { class: posClass(r.position) }, el("td", {}, r.final ? link("#/table/" + t.seriesId + "/" + r.year, r.year) : r.year,
             r.name !== t.name ? el("span", { class: "name" }, r.name) : null),
-          el("td", {}, el("div", { class: "chips" }, r.drivers.map(driverChip))), el("td", { class: "num" }, r.wins), el("td", { class: "num pts" }, r.points),
+          el("td", {}, el("div", { class: "chips" }, r.drivers.map(driverChip))), powered ? el("td", {}, r.powertrain ? powertrainText(r.powertrain) : "–") : null, el("td", { class: "num" }, r.wins), el("td", { class: "num pts" }, r.points),
           el("td", { class: "num" }, r.final ? (r.position ?? "–") : "live"))))
         : el("p", { class: "muted" }, "No races yet.")),
     t.allDrivers.length ? el("section", { class: "panel" }, el("h2", {}, "Everyone who has raced for " + t.name), el("div", { class: "chips" }, t.allDrivers.map(driverChip))) : null);
 }
 
+// 2.0: a race engineer's career
+async function renderEngineer(id) {
+  const e = await api("/engineer?id=" + id);
+  show(
+    el("p", { class: "crumb" }, "Race engineer"),
+    el("h1", {}, flag(e.nationality), e.name),
+    el("p", { class: "facts" }, fact("Nationality", e.nationalityName), fact(e.retired ? "Retired at" : "Age", e.age), fact("Born", e.born), fact("Engineer since", e.since), fact("Retired", e.retired)),
+    el("p", { class: "facts" },
+      e.team ? el("span", {}, "Works for ", teamChip(e.team)) : e.retired ? null : el("span", {}, el("b", {}, "Between teams")),
+      e.driver ? el("span", {}, "Runs the car of ", driverChip(e.driver)) : null,
+      e.formerDriver ? el("span", {}, "Raced as a driver: ", link("#/driver/" + e.formerDriver.id, "driving career")) : null),
+    el("div", { class: "stats" }, stat("Wins", e.stats.wins), stat("Podiums", e.stats.podiums), stat("Races", e.stats.races)),
+    el("section", { class: "panel" }, el("h2", {}, "Seasons"),
+      e.seasons.length ? table([{ label: "Year" }, { label: "Series" }, { label: "Team" }, { label: "Driver" }, { label: "Races", num: true }, { label: "Podiums", num: true }, { label: "Wins", num: true }],
+        [...e.seasons].reverse().map(r => el("tr", {}, el("td", {}, r.year), el("td", {}, r.series), el("td", {}, teamChip(r.team)), el("td", {}, r.driver ? driverChip(r.driver) : "–"),
+          el("td", { class: "num" }, r.races), el("td", { class: "num" }, r.podiums), el("td", { class: "num" }, r.wins))))
+        : el("p", { class: "muted" }, "No seasons yet.")),
+    e.contracts.length ? el("section", { class: "panel" }, el("h2", {}, "Contracts"),
+      table([{ label: "Team" }, { label: "From" }, { label: "To" }, { label: "" }], [...e.contracts].reverse().map(c => el("tr", {}, el("td", {}, teamChip(c.team)), el("td", {}, c.from), el("td", {}, c.to),
+        el("td", { class: "muted" }, c.ended ?? ""))))) : null);
+}
+
+// 2.0: owners. A row about someone's time with an organization
+const ownershipCells = r => [el("td", {}, r.from), el("td", {}, r.to !== null && r.to !== undefined && r.to < r.from ? "–" : r.to ?? ""),
+  el("td", { class: "num" }, r.teamTitles), el("td", { class: "num" }, r.driverTitles), el("td", { class: "num" }, r.wins),
+  el("td", { class: "muted" }, [r.start, r.end].filter(x => x).join(", "), r.price ? [" (paid ", money(r.price), ")"] : null)];
+
+async function renderOwners() {
+  const owners = await api("/owners");
+  show(el("p", { class: "crumb" }, link("#/orgs", "Organizations")), el("h1", {}, "Owners"),
+    el("p", { class: "sub" }, "What their teams and drivers won while they owned them, most titles first." + (state.player ? " The legacy score is the average of what each season brought; owners are ranked after ten seasons." : "")),
+    el("section", { class: "panel" }, owners.length ? table([{ label: "" }, { label: "Owner" }, { label: "Organization" }, { label: "Years" }, { label: "Titles", num: true }, { label: "Top tier", num: true }, { label: "Team titles", num: true }, { label: "Driver titles", num: true }, { label: "Wins", num: true }, ...(state.player ? [{ label: "Legacy", num: true }, { label: "Rank", num: true, up: true }] : [])],
+      owners.map((o, i) => el("tr", {}, el("td", { class: "pos" }, i + 1), el("td", {}, ownerChip(o), o.you ? el("span", { class: "tag purple" }, "you") : null, o.formerDriver ? el("span", { class: "tag" }, "former driver") : null), el("td", {}, orgA(o.organization.id, o.organization.name)),
+        el("td", { class: o.current ? "" : "muted" }, o.current ? "since " + o.from : o.to < o.from ? "–" : o.from + "–" + o.to),
+        el("td", { class: "num pts" }, o.teamTitles + o.driverTitles), el("td", { class: "num" }, o.topTitles), el("td", { class: "num" }, o.teamTitles), el("td", { class: "num" }, o.driverTitles), el("td", { class: "num" }, o.wins),
+        state.player ? [el("td", { class: "num" }, o.legacy ?? "–"), el("td", { class: "num" }, o.rank ?? "–")] : null)), { sort: true, key: "owners" })
+      : el("p", { class: "muted" }, "Organizations get their owners when the drivers are generated, or in the next offseason.")));
+}
+
+// Organization mode: the score, and the record it's worked out from
+const legacyBox = l => stat("Legacy score", l.average == null ? "–" : el("span", {}, l.average, el("span", { class: "tag" }, l.rank ? ordinal(l.rank) + " of " + l.ranked : l.seasons + " of " + l.rankedAfter + " seasons")));
+async function legacyStat(id) { return legacyBox(await api("/legacy?owner=" + id)); }
+function legacyPanel(l) {
+  const head = el("h2", {}, "Legacy");
+  if (!l.seasons) return el("section", { class: "panel" }, head, el("p", { class: "muted" }, "The record starts with the first full season."));
+  const what = e => el("div", {}, e.kind === "TEAM_TITLE" ? ["Teams' title: ", teamChip(e.team)] : e.kind === "DRIVER_TITLE" ? ["Drivers' title: ", ...e.drivers.map(driverChip), " for ", teamChip(e.team)]
+    : e.kind === "WINS" ? [e.count + (e.count === 1 ? " win: " : " wins: "), teamChip(e.team)] : e.kind === "PLACES" ? ["Up " + e.count + (e.count === 1 ? " place: " : " places: "), teamChip(e.team)]
+    : ["From the academy to a top series: ", ...e.drivers.map(driverChip), " at ", teamChip(e.team)], el("span", { class: "name" }, e.series + " · +" + e.points));
+  return el("section", { class: "panel" }, head, el("p", { class: "muted" }, l.points + " points in " + l.seasons + (l.seasons === 1 ? " season" : " seasons") + ", " + l.average + " a season." + (l.rank ? "" : " Owners are ranked after " + l.rankedAfter + " seasons.")),
+    table([{ label: "Season" }, { label: "Points", num: true }, { label: "What happened" }], l.record.map(y => el("tr", {}, el("td", {}, y.year), el("td", { class: "num pts" }, y.points), el("td", {}, y.entries.length ? y.entries.map(what) : el("span", { class: "muted" }, "Nothing that counts")))), { limit: 15 }));
+}
+
+// Everyone in a family who owned something, and what they won together
+async function renderFamily(id) {
+  const f = await api("/family?id=" + id);
+  show(el("p", { class: "crumb" }, link("#/owners", "Owners")), el("h1", {}, flag(f.first.nationality), "The " + f.surname + " family"),
+    el("div", { class: "stats" }, stat("Owners", f.owners.length), stat("Team titles", f.teamTitles), stat("Driver titles", f.driverTitles), stat("Wins", f.wins), stat("Seasons", f.seasons)),
+    el("section", { class: "panel" }, table([{ label: "Generation", num: true }, { label: "Owner" }, { label: "Organizations" }, { label: "Years" }, { label: "Team titles", num: true }, { label: "Driver titles", num: true }, { label: "Wins", num: true }, ...(state.player ? [{ label: "Legacy", num: true }] : [])],
+      f.owners.map(o => el("tr", {}, el("td", { class: "num" }, o.generation), el("td", {}, ownerChip(o)), el("td", {}, ...o.organizations.flatMap((x, i) => [i ? ", " : null, orgA(x.id, x.name)])),
+        el("td", {}, o.from == null ? "–" : o.to == null ? "since " + o.from : o.to < o.from ? "–" : o.from + "–" + o.to), el("td", { class: "num" }, o.teamTitles), el("td", { class: "num" }, o.driverTitles), el("td", { class: "num" }, o.wins),
+        state.player ? el("td", { class: "num" }, o.legacy ?? "–") : null)))));
+}
+
+async function renderOwner(id) {
+  const [o, legacy] = await Promise.all([api("/owner?id=" + id), state.player ? api("/legacy?owner=" + id) : null]);
+  const s = o.stats;
+  let edit = null;
+  if (!o.driver && !state.player) {
+    const name = el("input", { maxlength: 60, value: o.name }), born = numberInput(o.born);
+    const nation = el("select", {}, options(await nationalities(), n => n.code, n => n.name));
+    nation.value = o.nationality;
+    const save = el("button", { type: "button" }, "Save");
+    save.addEventListener("click", () => act(save, async () => {
+      await api("/owner/edit", { id: o.id, name: name.value.trim(), born: Number(born.value), nationality: nation.value });
+      toast("Saved");
+      await render();
+    }));
+    edit = el("section", { class: "panel" }, el("h2", {}, "Change this owner"), el("div", { class: "form" }, field("Name", name), field("Born", born), field("Nationality", nation), save));
+  }
+  show(
+    el("p", { class: "crumb" }, link("#/owners", "Owners")),
+    el("h1", {}, flag(o.nationality), o.name),
+    el("p", { class: "facts" }, fact("Nationality", o.nationalityName), fact(o.current ? "Age" : "Left at", o.age), fact("Born", o.born), fact("Management", o.style)),
+    el("p", { class: "facts" },
+      o.driver ? el("span", {}, "Raced as a driver: ", link("#/driver/" + o.driver.id, "driving career")) : null,
+      o.parent ? el("span", {}, "Took over from their parent ", ownerChip(o.parent)) : null,
+      o.heirs.length ? el("span", {}, "Handed over to ", o.heirs.map(ownerChip)) : null,
+      o.parent || o.heirs.length ? link("#/family/" + o.id, "The whole family") : null),
+    el("div", { class: "stats" }, stat("Team titles", s.teamTitles), stat("Driver titles", s.driverTitles), stat("Wins", s.wins), stat("Seasons", s.seasons), o.fortune != null ? stat("Own money", money(o.fortune)) : null, legacy ? legacyBox(legacy) : null),
+    legacy ? legacyPanel(legacy) : null,
+    el("section", { class: "panel" }, el("h2", {}, "Organizations"),
+      table([{ label: "Organization" }, { label: "From" }, { label: "To" }, { label: "Team titles", num: true }, { label: "Driver titles", num: true }, { label: "Wins", num: true }, { label: "" }],
+        o.ownerships.map(r => el("tr", {}, el("td", {}, orgA(r.organization.id, r.organization.name)), ...ownershipCells(r)))),
+      o.ownerships.map(r => el("div", { class: "cal" }, r.teams.map(t => el("div", { class: "cal-row" }, el("span", {}, flag(t.nationality), teamA(t.id, t.name), el("span", { class: "name" }, t.series))))))),
+    o.transfers.length ? el("section", { class: "panel" }, el("h2", {}, "Their own money"),
+      table([{ label: "After" }, { label: "Organization" }, { label: "Put in", num: true }, { label: "Taken out", num: true }], [...o.transfers].reverse().map(t => el("tr", {}, el("td", {}, t.year), el("td", {}, orgA(t.organization.id, t.organization.name)),
+        el("td", { class: "num" }, t.amount > 0 ? money(t.amount) : "–"), el("td", { class: "num" }, t.amount < 0 ? money(-t.amount) : "–"))))) : null,
+    edit);
+}
+
 async function renderOrgs() {
   const orgs = await api("/organizations");
   show(el("p", { class: "crumb" }, link("#/teams", "Teams")), el("h1", {}, "Organizations"),
-    el("section", { class: "panel" }, table([{ label: "Organization" }, { label: "Style" }, { label: "Teams", num: true }, { label: "Balance", num: true }],
-      orgs.filter(o => o.active).sort((a, b) => b.balance - a.balance).map(o => el("tr", {}, el("td", {}, orgA(o.id, o.name)), el("td", { class: "muted" }, o.style),
+    el("section", { class: "panel" }, table([{ label: "Organization" }, { label: "Owner" }, { label: "Style" }, { label: "Teams", num: true }, { label: "Balance", num: true }],
+      orgs.filter(o => o.active).sort((a, b) => b.balance - a.balance).map(o => el("tr", {}, el("td", {}, orgA(o.id, o.name)), el("td", {}, o.owner ? ownerChip(o.owner) : "–"), el("td", { class: "muted" }, o.style),
         el("td", { class: "num" }, o.teams), el("td", { class: "num" }, money(o.balance)))), { sort: true, key: "orgs" })));
 }
 
 async function renderOrg(id) {
   const o = await api("/organization?id=" + id);
-  const lines = ["Tier income", "Prize money", "Sponsorship", "Subsidies received", "Salaries", "Running costs", "Net"];
+  const lines = ["Series income", "Prize money", "Sponsorship", "Subsidies received", "Salaries", "Running costs", "Powertrain", ...(o.paysEngineers ? ["Engineers"] : []), "Net"];
   show(
     el("p", { class: "crumb" }, link("#/orgs", "Organizations")),
     el("h1", {}, o.name),
     formerly(o.formerNames),
-    el("p", { class: "facts" }, fact("Management", o.style), fact("Founded", o.founded), o.active ? null : fact("Inactive since", o.inactiveSince)),
+    el("p", { class: "facts" }, fact("Management", o.style), fact("Founded", o.founded), o.active ? null : fact("Inactive since", o.inactiveSince),
+      o.owner ? el("span", {}, "Owner ", ownerChip(o.owner)) : null),
     el("div", { class: "stats" }, stat("Balance", money(o.balance)), o.debtThreshold != null ? stat("Cuts below", money(-o.debtThreshold)) : null,
       stat("Teams", o.teams.filter(t => t.active).length), stat("Academy", o.academy.length)),
     el("div", { class: "grid" },
       el("section", { class: "panel" }, el("h2", {}, "Teams"), el("div", { class: "cal" }, o.teams.map(t => el("div", { class: "cal-row" },
         el("span", {}, flag(t.nationality), teamA(t.id, t.name), el("span", { class: "name" }, t.series)), el("span", { class: "muted", style: "flex:0" }, t.active ? "" : "folded"))))),
       el("section", { class: "panel" }, el("h2", {}, "Academy"), o.academy.length ? el("div", { class: "chips" }, o.academy.map(driverChip)) : el("p", { class: "muted" }, "Nobody at the moment."))),
+    o.owners.length ? el("section", { class: "panel" }, el("h2", {}, "Owners"),
+      table([{ label: "Owner" }, { label: "From" }, { label: "To" }, { label: "Team titles", num: true }, { label: "Driver titles", num: true }, { label: "Wins", num: true }, { label: "" }],
+        o.owners.map(r => el("tr", {}, el("td", {}, ownerChip(r.owner)), ...ownershipCells(r))))) : null,
+    o.powertrains.length ? el("section", { class: "panel" }, el("h2", {}, "Powertrains"), el("div", { class: "cal" }, o.powertrains.map(p => el("div", { class: "cal-row" },
+      el("span", {}, p.series, el("span", { class: "name" }, (p.electric ? "electric, " : "") + "since " + p.since)),
+      el("span", {}, p.teams.flatMap((t, i) => [i ? ", " : null, teamA(t.id, t.name)])))))) : null,
     o.finances.length ? el("section", { class: "panel" }, el("h2", {}, "Balance"),
       lineChart({ labels: ["Start", ...o.finances.map(f => String(f.year))], series: [{ name: "Balance", values: [o.startingBalance, ...o.finances.map(f => f.closingBalance)] }],
         format: moneyText, zero: true, reference: o.debtThreshold != null ? { value: -o.debtThreshold, label: "Cuts below " + moneyText(-o.debtThreshold) } : null }),
       o.cappedAfter ? el("p", { class: "muted" }, "The drop after " + o.cappedAfter + " isn't a loss: when running costs arrived in version 1.3, balances were capped once at three times the debt threshold.") : null) : null,
     el("section", { class: "panel" }, el("h2", {}, "Finances"),
       o.finances.length ? [...o.finances].reverse().map(f => el("div", { style: "margin-bottom:16px" },
-        el("p", { class: "crumb" }, f.year + " · net ", money(f.net, true), " · closing balance ", money(f.closingBalance), f.subsidiesPaid ? " · academy subsidies paid " : "", f.subsidiesPaid ? money(-f.subsidiesPaid) : ""),
+        el("p", { class: "crumb" }, f.year + " · net ", money(f.net, true), " · closing balance ", money(f.closingBalance), f.subsidiesPaid ? " · academy subsidies paid " : "", f.subsidiesPaid ? money(-f.subsidiesPaid) : "",
+          f.fromOwner ? (f.fromOwner > 0 ? " · then put in by the owner " : " · then taken out by the owner ") : "", f.fromOwner ? money(Math.abs(f.fromOwner)) : "",
+          f.buyouts ? (f.buyouts > 0 ? " · then received for drivers " : " · then paid for drivers ") : "", f.buyouts ? money(Math.abs(f.buyouts)) : "",
+          f.developed ? " · then spent on cars and facilities " : "", f.developed ? money(f.developed) : ""),
         table([{ label: "Team" }, ...lines.map(l => ({ label: l, num: true }))],
           f.teams.map(t => el("tr", {}, el("td", {}, teamChip(t.team)), el("td", { class: "num" }, money(t.tierIncome)), el("td", { class: "num" }, money(t.prizeMoney)),
-            el("td", { class: "num" }, money(t.sponsorship)), el("td", { class: "num" }, money(t.subsidiesReceived)), el("td", { class: "num" }, money(-t.salaries)), el("td", { class: "num" }, money(-t.runningCosts)),
-            el("td", { class: "num pts" }, money(t.net, true)))))))
+            el("td", { class: "num" }, money(t.sponsorship)), el("td", { class: "num" }, money(t.subsidiesReceived)), el("td", { class: "num" }, money(-t.salaries)), el("td", { class: "num" }, money(-t.runningCosts)), el("td", { class: "num" }, money(-t.powertrainCost)), o.paysEngineers ? el("td", { class: "num" }, money(-t.engineerSalaries)) : null,
+            el("td", { class: "num pts" }, money(t.net, true))))),
+        f.powertrains.length ? table([{ label: "Powertrains built" }, { label: "From the series", num: true }, { label: "Customers", num: true }, { label: "Sales", num: true }, { label: "Building costs", num: true }, { label: "Net", num: true }],
+          f.powertrains.map(p => el("tr", {}, el("td", {}, p.series), el("td", { class: "num" }, money(p.seriesPayment)), el("td", { class: "num" }, p.customers), el("td", { class: "num" }, money(p.sales)),
+            el("td", { class: "num" }, money(-p.costs)), el("td", { class: "num pts" }, money(p.net, true))))) : null))
         : el("p", { class: "muted" }, "No seasons settled yet. Finances are settled at the start of each offseason.")));
 }
 
@@ -1700,8 +2725,8 @@ async function renderTable(seriesId, year) {
 }
 
 const newsItem = item => el("li", { class: "news" },
-  el("span", {}, item.headline),
-  item.drivers.length || item.teams.length ? el("span", { class: "chips" }, item.drivers.map(driverChip), item.teams.map(teamChip)) : null);
+  el("span", {}, item.headline, item.raceId != null ? [" ", raceA(item.raceId, "Race story")] : null),
+  item.drivers.length || item.teams.length || item.owners.length ? el("span", { class: "chips" }, item.drivers.map(driverChip), item.teams.map(teamChip), item.owners.map(ownerChip)) : null);
 
 // The newest few stories, filled in when they arrive
 function latestPanel() {

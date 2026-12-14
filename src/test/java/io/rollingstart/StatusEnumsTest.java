@@ -77,7 +77,7 @@ public class StatusEnumsTest {
     @Nested
     class AbsenceReasonTest{
         @Test void values(){
-            assertEquals(List.of(AbsenceReason.INJURY, AbsenceReason.ILLNESS, AbsenceReason.CALL_UP), Arrays.asList(AbsenceReason.values()));
+            assertEquals(List.of(AbsenceReason.INJURY, AbsenceReason.ILLNESS, AbsenceReason.CALL_UP, AbsenceReason.RESTED), Arrays.asList(AbsenceReason.values()));
         }
         @Test void medical(){
             assertTrue(AbsenceReason.INJURY.isMedical());

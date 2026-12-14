@@ -354,12 +354,12 @@ public class WorldTest {
                 TestWorld.salaries(1, TestWorld.MIN_RESERVE_SALARY - 1), false, false, Optional.empty()));
             assertDoesNotThrow(() -> w.signReserve(w.d(0), w.t(0)));
         }
-        @Test void thresholdDoublesPerTierUp(){
+        @Test void thresholdIsTheSeriesSize(){
             TestWorld w = new TestWorld();
             w.addJunior();
-            assertEquals(1_000_000, w.world.debtThreshold(w.t(0)));
-            assertEquals(500_000, w.world.debtThreshold(w.t(3)));
-            assertEquals(1_500_000, w.world.organizationDebtThreshold(w.o(0)));
+            assertEquals(500_000, w.world.debtThreshold(w.t(0)));
+            assertEquals(175_000, w.world.debtThreshold(w.t(3)));
+            assertEquals(675_000, w.world.organizationDebtThreshold(w.o(0)));
         }
         @Test void oneRaceContractAtATime(){
             TestWorld w = new TestWorld();
@@ -1161,11 +1161,10 @@ public class WorldTest {
             w.toStep(2);
             w.world.changeDriverRating(w.d(1), 1.9);
             w.toStep(2);
-            w.world.changeTeamRating(w.t(1), 2.0);
-            w.toStep(2);
-            w.world.changeTeamTrackAdjustments(w.t(1), new TrackAdjustments(0.1, 0.1));
+            w.world.changeCarParts(w.t(1), new CarParts(2.4, 2.029, 1.5));
             assertEquals(1.9, w.drivers.get(1).getRating());
             assertEquals(2.0, w.teams.get(1).getRating());
+            assertEquals(0.09, w.teams.get(1).getTrackAdjustments().getAdjustment(TrackType.OVAL));
             assertEquals(1.4, w.world.season(YEAR).startingTeamRating(w.t(1)).get().rating());
         }
     }

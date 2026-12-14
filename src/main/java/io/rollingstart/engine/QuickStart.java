@@ -28,6 +28,13 @@ public final class QuickStart {
     private static final int TEAMS_PER_SERIES = 10;
 
     public static World create(Rules rules, int firstYear, DiceRoller dice, NameGenerator names){
+        World world = universe(rules, firstYear, dice, names);
+        begin(world, dice, names);
+        return world;
+    }
+
+    // Everything but the drivers, so the player can found their organization first (2.0)
+    public static World universe(Rules rules, int firstYear, DiceRoller dice, NameGenerator names){
         World world = new World(rules, firstYear);
         Pyramid pyramid = world.addPyramid("Open Wheel", 1.0);
         ScoringSystem points = world.addScoringSystem("Standard", List.of(20, 15, 12, 10, 8, 6, 4, 3, 2, 1), 1, 1, 10);
@@ -71,8 +78,15 @@ public final class QuickStart {
                 world.addStartingTeam(unique(family + " Racing", used), series.getId(), owner.getId(), country, rating, Specialties.roll(dice, rules.progression()));
             }
 
-        new StartingField(dice, names).generateAndSign(world);
+        return world;
+    }
 
+    // The starting field, the calendars and the first season, for a universe made above
+    public static void begin(World world, DiceRoller dice, NameGenerator names){
+        new StartingField(dice, names).generateAndSign(world);
+        List<Track> tracks = List.copyOf(world.tracks());
+        List<Series> series = List.copyOf(world.allSeries());
+        Series premier = series.get(0), second = series.get(1), third = series.get(2);
         Map<Long, List<Long>> calendars = new LinkedHashMap<>();
         calendars.put(premier.getId(), tracks.stream().map(Track::getId).toList());
         calendars.put(second.getId(), tracks.subList(0, 10).stream().map(Track::getId).toList());
@@ -80,7 +94,6 @@ public final class QuickStart {
         world.setCalendars(calendars);
         new CarNumberEngine(dice).assign(world);
         world.startSeason();
-        return world;
     }
 
     private static Nationality randomCountry(DiceRoller dice){

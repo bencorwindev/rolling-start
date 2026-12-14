@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 // Generates driver names from per-country pools bundled with the game
@@ -40,6 +41,48 @@ public final class NameGenerator {
                 return name;
         }
         throw new IllegalStateException("Could not generate an unused " + nationality.getDisplayName() + " name");
+    }
+
+    // 2.0: someone from a family, with another first name than `unlike` (a full name, or null)
+    public String relative(String surname, Nationality nationality, boolean female, String unlike, DiceRoller dice){
+        Pool pool = pool(nationality);
+        String name = null;
+        for(int attempt = 0; attempt < MAX_ATTEMPTS; attempt++){
+            name = pickName(female ? pool.female : pool.male, dice) + " " + surname;
+            if(!isBlocked(name) && !name.equalsIgnoreCase(unlike))
+                return name;
+        }
+        return name;
+    }
+
+    // The family an organization is named after: the Smith in Smith Motorsport, or the second word
+    // of John Smith Racing
+    public Optional<String> familyIn(String organization, Nationality nationality){
+        String[] words = organization.strip().split("\\s+");
+        Pool pool = pool(nationality);
+        boolean fullName = words.length > 2 && java.util.stream.Stream.concat(pool.male.stream(), pool.female.stream()).anyMatch(e -> e.name().equals(words[0]));
+        return Optional.of(words[fullName ? 1 : 0]).filter(w -> isSurname(w, nationality));
+    }
+
+    public boolean isSurname(String word, Nationality nationality){
+        return pool(nationality).surnames.stream().anyMatch(e -> e.name().equals(word));
+    }
+
+    // The family name in a full name: the longest ending this country's list has, else the last
+    // word with any small ones before it ("van der Berg"); "Jr." and the like left out
+    public String surnameOf(String fullName, Nationality nationality){
+        List<String> words = new ArrayList<>(List.of(fullName.strip().split("\\s+")));
+        while(words.size() > 2 && words.get(words.size() - 1).matches("(?i)(jr|sr)\\.?|[IVX]+"))
+            words.remove(words.size() - 1);
+        for(int from = 1; from < words.size(); from++){
+            String ending = String.join(" ", words.subList(from, words.size()));
+            if(isSurname(ending, nationality))
+                return ending;
+        }
+        int from = words.size() - 1;
+        while(from > 1 && Character.isLowerCase(words.get(from - 1).charAt(0)))
+            from--;
+        return String.join(" ", words.subList(from, words.size()));
     }
 
     public boolean isBlocked(String fullName){

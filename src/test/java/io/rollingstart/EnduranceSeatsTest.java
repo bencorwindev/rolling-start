@@ -118,7 +118,7 @@ public class EnduranceSeatsTest {
             w.world.setCalendars(Map.of(w.formula.getId(), List.of(w.road.getId(), w.road.getId()), sportscar(w), List.of(w.road.getId(), w.road.getId())),
                 Map.of(), Map.of(w.formula.getId(), List.of(1, 3), sportscar(w), List.of(2, 4)));   // no clashes next year
             w.toStep(11);
-            MarketEngine market = new MarketEngine(new RandomDiceRoller(new Random(4)));
+            MarketEngine market = new MarketEngine(new RandomDiceRoller(new Random(6)));
             market.reserveMarket(w.world);
             List<SeatContract> signed = market.enduranceMarket(w.world);
             assertFalse(signed.isEmpty());

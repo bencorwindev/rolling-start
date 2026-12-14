@@ -44,7 +44,27 @@ public record RaceEntry(
         java.util.List<Integer> stageRolls,
         java.util.List<Integer> stagePositions,
         int stagePoints,
-        int car) {
+        int car,
+        java.util.List<Stint> stints,           // 2.0: in races with pit stops, else empty
+        java.util.List<Integer> restartRolls) { // 2.0: one for each restart, for a car that ran the whole race
+
+    // An entry in a race without restarts
+    public RaceEntry(long driverId, long teamId, double driverRating, double driverTrackAdjustment, double teamRating, double teamTrackAdjustment,
+                     int qualifyingRoll, double qualifyingScore, OptionalInt gridPosition, OptionalInt raceRoll, OptionalDouble gridBonusPercent,
+                     OptionalDouble raceScore, OptionalInt lapsCompleted, OptionalLong raceTimeMillis, FinishStatus status, OptionalInt position,
+                     int points, boolean pole, boolean fastestLap, java.util.List<Integer> stageRolls, java.util.List<Integer> stagePositions, int stagePoints, int car, java.util.List<Stint> stints){
+        this(driverId, teamId, driverRating, driverTrackAdjustment, teamRating, teamTrackAdjustment, qualifyingRoll, qualifyingScore, gridPosition,
+            raceRoll, gridBonusPercent, raceScore, lapsCompleted, raceTimeMillis, status, position, points, pole, fastestLap, stageRolls, stagePositions, stagePoints, car, stints, java.util.List.of());
+    }
+
+    // An entry in a race without pit stops
+    public RaceEntry(long driverId, long teamId, double driverRating, double driverTrackAdjustment, double teamRating, double teamTrackAdjustment,
+                     int qualifyingRoll, double qualifyingScore, OptionalInt gridPosition, OptionalInt raceRoll, OptionalDouble gridBonusPercent,
+                     OptionalDouble raceScore, OptionalInt lapsCompleted, OptionalLong raceTimeMillis, FinishStatus status, OptionalInt position,
+                     int points, boolean pole, boolean fastestLap, java.util.List<Integer> stageRolls, java.util.List<Integer> stagePositions, int stagePoints, int car){
+        this(driverId, teamId, driverRating, driverTrackAdjustment, teamRating, teamTrackAdjustment, qualifyingRoll, qualifyingScore, gridPosition,
+            raceRoll, gridBonusPercent, raceScore, lapsCompleted, raceTimeMillis, status, position, points, pole, fastestLap, stageRolls, stagePositions, stagePoints, car, java.util.List.of());
+    }
 
     // An entry in a car of one's own
     public RaceEntry(long driverId, long teamId, double driverRating, double driverTrackAdjustment, double teamRating, double teamTrackAdjustment,
@@ -132,6 +152,18 @@ public record RaceEntry(
             if((stageRolls.get(i) == 0) != (stagePositions.get(i) == 0))
                 throw new IllegalArgumentException("A stage roll and position go together: both 0 when not running");
         }
+        if(stints == null || stints.stream().anyMatch(java.util.Objects::isNull))
+            throw new IllegalArgumentException("Stints must not be null");
+        stints = java.util.List.copyOf(stints);
+        if(!stints.isEmpty()){
+            if(status == FinishStatus.DNQ || status == FinishStatus.DNS)
+                throw new IllegalArgumentException("A driver who did not start has no stints");
+            if(stints.get(stints.size() - 1).stopMillis() != 0)
+                throw new IllegalArgumentException("The last stint ends with the race");
+        }
+        if(restartRolls == null || restartRolls.stream().anyMatch(java.util.Objects::isNull))
+            throw new IllegalArgumentException("Restart rolls must not be null");
+        restartRolls = java.util.List.copyOf(restartRolls);
         if(stagePoints < 0)
             throw new IllegalArgumentException("Stage points must not be negative");
         if(car < 0)
@@ -152,6 +184,16 @@ public record RaceEntry(
     // True if both entries are the same shared car (same team and car)
     public boolean sameCar(RaceEntry other){
         return car > 0 && car == other.car && teamId == other.teamId;
+    }
+
+    // What the fastest lap goes by: the race roll, or the best stint with pit stops
+    public int fastestLapRoll(){
+        return Stint.bestRoll(stints, raceRoll.getAsInt());
+    }
+
+    // Pit stops made (2.0)
+    public int stops(){
+        return Math.max(0, stints.size() - 1);
     }
 
     // Stages won (first at a stage's end)

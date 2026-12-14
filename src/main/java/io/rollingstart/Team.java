@@ -17,7 +17,9 @@ public class Team {
     private boolean shutDown;   // folded by the commissioner rather than cut for money
     private double rating;
     private TrackAdjustments trackAdjustments;
-    
+    private CarParts carParts;    // 2.0: rating and trackAdjustments follow from these and the powertrain (World.refreshCar)
+    private Long powertrainId;    // null: none yet, or a spec series (the common, average one)
+
     Team(String name, long id, long seriesId, long organizationId, TeamStatus status, Nationality nationality, int firstSeason, int foldedSeason, double rating, TrackAdjustments trackAdjustments){
         this.name = new NameHistory(name);
         this.id = id;
@@ -81,6 +83,37 @@ public class Team {
 
     public double effectiveRating(TrackType track){
         return Math.round((this.rating + trackAdjustments.getAdjustment(track))*100.0)/100.0;
+    }
+
+    private double pitCrew = TeamRatingSnapshot.AVERAGE_CREW;   // 2.0: 0 to 3, to the thousandth
+
+    void changePitCrew(double rating){
+        pitCrew = Math.round(CarParts.clamp(rating) * 1000.0) / 1000.0;
+    }
+
+    public double getPitCrew(){
+        return pitCrew;
+    }
+
+    private double facilities = TeamRatingSnapshot.AVERAGE_CREW;   // 2.0: what its drivers train with, 0 to 3, to the thousandth
+
+    void changeFacilities(double rating){
+        facilities = Math.round(CarParts.clamp(rating) * 1000.0) / 1000.0;
+    }
+    public double getFacilities(){
+        return facilities;
+    }
+
+    void changeCar(CarParts parts, Long powertrainId){
+        carParts = parts;
+        this.powertrainId = powertrainId;
+    }
+
+    public CarParts getCarParts(){
+        return carParts;
+    }
+    public java.util.Optional<Long> getPowertrainId(){
+        return java.util.Optional.ofNullable(powertrainId);
     }
 
     void changeTrackAdjustments(TrackAdjustments newAdjustments){

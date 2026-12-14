@@ -143,7 +143,7 @@ public class ContractEngineTest {
             assertEquals(w.t(0), contract.getTeamId());
             assertEquals(YEAR + 1, contract.getStartSeason());
             assertEquals(YEAR + 2, contract.getEndSeason());
-            assertEquals(List.of(364_000L, 364_000L), contract.getSalaries());   // the ask: (1 + 2 x 0.4 + 0.5 x 0.04) x $200k
+            assertEquals(List.of(462_400L, 462_400L), contract.getSalaries());   // the ask: (1 + 3.2 x 0.4 + 0.8 x 0.04) x $200k
             assertTrue(contract.hasReleaseClause());
         }
         @Test void teamLetsDriverGo(){

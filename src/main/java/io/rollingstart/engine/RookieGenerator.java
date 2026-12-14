@@ -111,7 +111,7 @@ public final class RookieGenerator {
     }
 
     // Half from countries already in the universe (weighted by teams and tracks), half from anywhere
-    private Nationality nationality(World world, GenerationRules rules){
+    Nationality nationality(World world, GenerationRules rules){
         Map<Nationality, Integer> local = new EnumMap<>(Nationality.class);
         for(Team team : world.teams())
             if(team.getStatus() == TeamStatus.ACTIVE)

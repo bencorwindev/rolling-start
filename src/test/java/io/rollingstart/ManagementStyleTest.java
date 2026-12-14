@@ -22,18 +22,19 @@ public class ManagementStyleTest {
             assertEquals(java.util.List.of(RECKLESS, QUESTIONABLE, STRATEGIC, NEUTRAL, CAUTIOUS, PESSIMISTIC, STINGY, EXTRA_STINGY),
                 java.util.List.of(ManagementStyle.values()));
         }
-        @Test void spendingCaps(){
-            assertEquals(130, RECKLESS.getSpendingCap());
-            assertEquals(115, QUESTIONABLE.getSpendingCap());
-            assertEquals(100, STRATEGIC.getSpendingCap());
-            assertEquals(100, NEUTRAL.getSpendingCap());
-            assertEquals(75, CAUTIOUS.getSpendingCap());
-            assertEquals(50, PESSIMISTIC.getSpendingCap());
-            assertEquals(25, STINGY.getSpendingCap());
-            assertEquals(0, EXTRA_STINGY.getSpendingCap());
+        // 2.0: the big spenders are more extreme than the savers (Ben)
+        @Test void spendingByStyle(){
+            FinanceRules rules = FinanceRules.defaults();
+            for(int i = 1; i < values().length; i++){
+                assertTrue(rules.payShare(values()[i]) < rules.payShare(values()[i - 1]));
+                assertTrue(rules.bid(values()[i]) <= rules.bid(values()[i - 1]));
+                assertTrue(rules.savingsShare(values()[i]) < rules.savingsShare(values()[i - 1]));
+                assertTrue(rules.debtAllowed(values()[i]) <= rules.debtAllowed(values()[i - 1]));
+            }
+            assertTrue(rules.payShare(RECKLESS) - 1 > 2 * (1 - rules.payShare(EXTRA_STINGY)));
         }
         @Test void canExceedForPriority(){
-            assertEquals(EnumSet.of(RECKLESS, QUESTIONABLE, STRATEGIC, CAUTIOUS),
+            assertEquals(EnumSet.of(RECKLESS, QUESTIONABLE),
                 EnumSet.copyOf(java.util.Arrays.stream(values()).filter(ManagementStyle::canExceedForPriority).toList()));
         }
         @Test void displayNames(){

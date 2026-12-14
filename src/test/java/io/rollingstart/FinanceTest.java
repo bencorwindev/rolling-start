@@ -146,18 +146,21 @@ public class FinanceTest {
         @Test void spendingLimitFromStyle(){
             TestWorld w = closed();
             w.toStep(10);
-            long usable = w.world.usableBudget(w.o(0));
-            assertEquals(usable, FinanceEngine.spendingLimit(w.world, w.o(0)));       // Neutral: 100%
+            // Neutral: 90% of what the team can pay and break even, and some of its savings
+            long room = w.world.payRoom(w.t(0));
+            assertEquals(room * 0.9 + (w.orgs.get(0).getBalance() - 750_000) * 0.08, FinanceEngine.salariesAllowed(w.world, w.o(0)), 1);
+            assertEquals(FinanceEngine.salariesAllowed(w.world, w.o(0)), FinanceEngine.spendingLimit(w.world, w.o(0)));   // nobody signed yet
             w.world.adjustBalance(w.o(0), -w.orgs.get(0).getBalance() - 1_000_000);   // in debt: open seats' minimums still allowed
             assertEquals(400_000, FinanceEngine.spendingLimit(w.world, w.o(0)));
         }
         @Test void salaryAsks(){
             TestWorld w = closed();
             w.toStep(10);
-            // Driver 0: rating 1.5 (+1.0), potential at 27 0.04 (+0.02), one championship (+0.25) = 2.27 x $200k
-            assertEquals(454_000, FinanceEngine.salaryAsk(w.world, w.d(0), w.t(1)));
-            assertEquals(204_000, FinanceEngine.salaryAsk(w.world, w.d(5), w.t(1)));  // rating 1.0: only potential's 0.02 above the minimum
-            assertEquals(5.0, FinanceRules.defaults().askMultiplier(2.5, 1.0, 10));   // capped
+            // Driver 0: rating 1.5 (+1.6), potential at 27 0.04 (+0.032), one championship (+0.4) = 3.032 x $200k
+            assertEquals(606_400, FinanceEngine.salaryAsk(w.world, w.d(0), w.t(1)));
+            assertEquals(206_400, FinanceEngine.salaryAsk(w.world, w.d(5), w.t(1)));  // rating 1.0: only potential's 0.032 above the minimum
+            assertEquals(6.6, FinanceRules.defaults().askMultiplier(2.0, 1.0, 10), 1e-9);
+            assertEquals(8.0, FinanceRules.defaults().askMultiplier(3.0, 1.0, 10));   // capped
         }
         @Test void onePayDriverPerTeam(){
             TestWorld w = closed();

@@ -1,10 +1,12 @@
 package io.rollingstart.engine;
 
 import io.rollingstart.AcademyContract;
+import io.rollingstart.CarParts;
 import io.rollingstart.ContractType;
 import io.rollingstart.DiceRoller;
 import io.rollingstart.Driver;
 import io.rollingstart.DriverStatus;
+import io.rollingstart.Powertrain;
 import io.rollingstart.ProgressionRules;
 import io.rollingstart.RetirementRules;
 import io.rollingstart.SeatContract;
@@ -18,7 +20,9 @@ import java.util.Map;
 
 // Offseason step 2 (rating changes) and step 3 (retirements), for the season just
 // closed. Drivers who debut or teams founded for the upcoming season haven't raced,
-// so they're left alone. Dice order: drivers by ID, then teams by ID.
+// so they're left alone. Dice order: drivers by ID, then
+// powertrains by ID, then teams by ID (aerodynamics, chassis, reliability,
+// pit crew).
 public final class ProgressionEngine {
     private final DiceRoller dice;
 
@@ -28,12 +32,13 @@ public final class ProgressionEngine {
         this.dice = dice;
     }
 
-    // Step 2: driver progression, team ratings and car specialty rerolls
+    // Step 2: driver progression, powertrains and car parts
     public void progress(World world){
         Season season = closedSeason(world);
         int year = season.getYear();
         ProgressionRules rules = world.getRules().progression();
         Map<Long, Integer> placesAbove = placesAboveExpected(world, season);
+        Map<Long, Double> facilities = facilitiesBonuses(world, season);
         for(Driver driver : List.copyOf(world.drivers())){
             if(driver.getStatus() == DriverStatus.RETIRED || driver.getDebutSeason() > year)
                 continue;
@@ -43,19 +48,26 @@ public final class ProgressionEngine {
                 change += rules.academyBonus();
             if(wasReserve(world, season, driver.getId()))
                 change += rules.reserveBonus();
+            change += facilities.getOrDefault(driver.getId(), 0.0);   // 2.0
             change += rules.resultsChange(placesAbove.getOrDefault(driver.getId(), 0));
             change += dice.between(-rules.randomRange(), rules.randomRange());
             world.changeDriverRating(driver.getId(), clean(driver.getRating() + change));
         }
+        double range = world.getRules().car().partRange(rules.teamRandomRange());
+        for(Powertrain p : world.powertrains())
+            if(p.isActive() && !p.isIndependent())   // the independent supplier's stays average
+                world.changePowertrain(p.getId(), drift(p.getPerformance(), rules, range), drift(p.getReliability(), rules, range));
         for(Team team : List.copyOf(world.teams())){
             if(team.getStatus() != TeamStatus.ACTIVE || team.getFirstSeason() > year)
                 continue;
-            double rating = team.getRating() + rules.teamReversionShare() * (rules.teamCenter() - team.getRating())
-                + dice.between(-rules.teamRandomRange(), rules.teamRandomRange());
-            world.changeTeamRating(team.getId(), clean(rating));
-            if(rules.specialtyRerollChance() > 0 && dice.chance(rules.specialtyRerollChance()))
-                world.changeTeamTrackAdjustments(team.getId(), Specialties.roll(dice, rules));
+            CarParts parts = team.getCarParts();
+            world.changeCarParts(team.getId(), new CarParts(drift(parts.aerodynamics(), rules, range), drift(parts.chassis(), rules, range), drift(parts.reliability(), rules, range)));
+            world.changePitCrew(team.getId(), drift(team.getPitCrew(), rules, range));
         }
+    }
+
+    private double drift(double part, ProgressionRules rules, double range){
+        return CarParts.clamp(clean(part + rules.teamReversionShare() * (rules.teamCenter() - part) + dice.between(-range, range)));
     }
 
     // Step 3: retirements, by age, whether the driver raced last season, and whether they're signed for next season
@@ -84,6 +96,24 @@ public final class ProgressionEngine {
         if(world.phase() != World.Phase.OFFSEASON)
             throw new IllegalStateException("Progression and retirement happen in the offseason");
         return world.currentSeason().get();
+    }
+
+    // Organization mode: what each team's race and reserve drivers gained or lost from its facilities,
+    // against its series' average. Empty when nobody's differ, as in the commissioner's game.
+    private static Map<Long, Double> facilitiesBonuses(World world, Season season){
+        Map<Long, Double> bonuses = new HashMap<>();
+        if(world.player().isEmpty())
+            return bonuses;
+        io.rollingstart.SpendingRules rules = world.getRules().spending();
+        for(io.rollingstart.Series series : world.allSeries()){
+            List<Team> teams = world.activeTeamsIn(series.getId());
+            double average = teams.stream().mapToDouble(Team::getFacilities).average().orElse(0);
+            for(Team team : teams)
+                for(SeatContract c : world.contractsOfTeam(team.getId()))
+                    if((c.getType() == ContractType.RACE || c.getType() == ContractType.RESERVE) && c.isActiveIn(season.getYear(), season.roundCount()))
+                        bonuses.merge(c.getDriverId(), Math.max(-rules.facilitiesMost(), Math.min(rules.facilitiesMost(), rules.facilitiesBonus() * (team.getFacilities() - average))), (a, b) -> Math.abs(a) > Math.abs(b) ? a : b);
+        }
+        return bonuses;
     }
 
     private static boolean wasInAcademy(World world, long driverId, int year){

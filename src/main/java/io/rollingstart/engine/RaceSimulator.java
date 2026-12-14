@@ -1,11 +1,19 @@
 package io.rollingstart.engine;
 
 import io.rollingstart.DiceRoller;
+import io.rollingstart.Engineer;
+import io.rollingstart.EventRules;
 import io.rollingstart.FinishStatus;
 import io.rollingstart.Lineup;
 import io.rollingstart.RaceEntry;
 import io.rollingstart.RaceResult;
+import io.rollingstart.PitRules;
+import io.rollingstart.RaceConditions;
 import io.rollingstart.RaceRules;
+import io.rollingstart.RaceRun;
+import io.rollingstart.Rules;
+import io.rollingstart.RaceStrategy;
+import io.rollingstart.Stint;
 import io.rollingstart.ScoringSystem;
 import io.rollingstart.Season;
 import io.rollingstart.Series;
@@ -13,6 +21,7 @@ import io.rollingstart.Team;
 import io.rollingstart.TeamRatingSnapshot;
 import io.rollingstart.TimingRules;
 import io.rollingstart.Track;
+import io.rollingstart.TrackType;
 import io.rollingstart.World;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -50,7 +59,21 @@ import java.util.OptionalLong;
 // that, scaled up as the laps run out (RaceRules.stageBonusPercent). The run to the
 // finish uses the race roll with the bonus from the last stage's order. Stage points
 // come from the scoring system; the disqualified forfeit theirs.
+//
+// In a series with pit stops (2.0) each car runs its race in stints on its series' tyres, each
+// with its own roll; RaceStrategy turns those and the time lost to tyres and stops into the
+// race score. The race roll still decides who finishes. DNF laps are drawn first.
+//
+// Weather comes before the race rolls (it makes retiring likelier) and safety cars after them,
+// as cars stopping on track bring them out. Either way RaceRun then works the race out lap by lap.
 public final class RaceSimulator {
+    private static final double AVERAGE_ENGINEER = 1.5, BEST_ENGINEER = 3;
+
+    // The race being run's pit stops; null without
+    private record Pits(RaceStrategy strategy, PitRules rules, double center, int totalLaps){}
+    private Pits pits;
+    private RaceConditions conditions = RaceConditions.CLEAR;
+
     private final DiceRoller dice;
 
     public RaceSimulator(DiceRoller dice){
@@ -88,6 +111,13 @@ public final class RaceSimulator {
         double distanceKm = (double) totalLaps * track.getLengthMetres(year) / 1000.0;
         List<Integer> stageEnds = Series.stageEndLaps(series.getStages(), totalLaps);
 
+        RaceStrategy strategy = world.strategyFor(seriesId, year, round).orElse(null);   // null without pit stops
+        EventRules events = world.getRules().events();
+        RaceConditions shared = world.sharedConditions(seriesId, year, round).orElse(null);   // another class has run this race
+        RaceConditions weather = shared != null ? shared : weather(track.getTrackType(year), track.getRainChance() * events.rainScale(), totalLaps, events);
+        double risk = events.riskFactor(weather, totalLaps);
+        boolean cautious = series.hasSafetyCars() && events.cautionScale() > 0;
+        this.pits = strategy == null ? null : new Pits(strategy, world.getRules().pit(), world.getRules().progression().teamCenter(), totalLaps);
         List<Car> cars = new ArrayList<>();
         for(Team team : world.activeTeamsIn(seriesId)){
             Lineup lineup = world.lineupOf(team.getId(), year, round)
@@ -95,6 +125,7 @@ public final class RaceSimulator {
             TeamRatingSnapshot teamRating = world.carRating(season, team.getId(), seriesId);   // a spec series' common car
             // Shared cars: car k's crew sits in seats (k-1)·D to k·D-1; a crew with nobody doesn't start
             int perCar = series.getDriversPerCar();
+            List<Car> teamCars = new ArrayList<>();
             List<java.util.OptionalLong> seats = lineup.getSeats();
             int teamSeats = series.seatsPerTeam();
             for(int first = 0; first < teamSeats; first += perCar){
@@ -113,8 +144,15 @@ public final class RaceSimulator {
                         crew.add(new Member(driverId, driverRating, world.driver(driverId).getTrackAdjustments().getAdjustment(track.getTrackType(year))));
                     }
                 if(!crew.isEmpty())
-                    cars.add(new Car(crew, perCar == 1 ? 0 : first / perCar + 1, team.getId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType(year))));
+                    teamCars.add(new Car(crew, perCar == 1 ? 0 : first / perCar + 1, team.getId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType(year)), teamRating));
             }
+            List<List<Long>> crews = teamCars.stream().map(Car::driverIds).toList();
+            List<Engineer> engineers = world.engineers().forCars(team.getId(), year, crews);
+            for(int i = 0; i < teamCars.size(); i++){
+                teamCars.get(i).strategy = world.engineers().strategy(engineers.get(i), crews.get(i), year);
+                teamCars.get(i).reactions = world.engineers().reactions(engineers.get(i), crews.get(i), year);
+            }
+            cars.addAll(teamCars);
         }
         // Guest entries: one car each, with a driver from another series
         for(io.rollingstart.GuestEntry guest : world.guestEntries(seriesId, year, round)){
@@ -122,7 +160,10 @@ public final class RaceSimulator {
             double driverRating = season.startingDriverRating(guest.driverId())
                 .orElseThrow(() -> new IllegalStateException("Driver " + guest.driverId() + " has no starting rating"));
             cars.add(new Car(List.of(new Member(guest.driverId(), driverRating, world.driver(guest.driverId()).getTrackAdjustments().getAdjustment(track.getTrackType(year)))),
-                0, guest.teamId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType(year))));
+                0, guest.teamId(), teamRating.rating(), teamRating.trackAdjustments().getAdjustment(track.getTrackType(year)), teamRating));
+            Engineer theirs = world.engineers().ofDriver(guest.teamId(), guest.driverId(), year).orElse(null);
+            cars.get(cars.size() - 1).strategy = world.engineers().strategy(theirs, List.of(guest.driverId()), year);
+            cars.get(cars.size() - 1).reactions = world.engineers().reactions(theirs, List.of(guest.driverId()), year);
         }
         if(cars.isEmpty())
             throw new IllegalStateException(series.getName() + " has no drivers in round " + round);
@@ -137,11 +178,19 @@ public final class RaceSimulator {
                 continue;
             }
             car.raceRoll = dice.roll(raceRules.dieSides());
-            car.status = raceRules.statusFor(car.raceRoll, distanceKm);
-            car.raceScore = round2(raceRules.scoreRoll(car.raceRoll) * car.effective * (1 + car.gridBonus / 100.0));
+            car.status = raceRules.statusFor(car.raceRoll, distanceKm, car.ratings.breakdownFactor() * risk);
         }
+        boolean early = pits != null || cautious || !weather.isPlain();   // who retires when is needed before the scores
+        this.conditions = weather;
         if(!stageEnds.isEmpty())
             runStages(cars, grid, stageEnds, totalLaps, raceRules, scoring, timing);
+        else{
+            if(early)
+                drawDnfLaps(rank(grid, Comparator.comparingDouble((Car c) -> raceRules.scoreRoll(c.raceRoll) * c.effective * (1 + c.gridBonus / 100.0)).reversed()), totalLaps, timing);
+        }
+        if(shared == null && cautious)
+            conditions = withCautions(weather, cars, track.getTrackType(year), totalLaps, track.getLengthMetres(year) / 1000.0, events);
+        score(world, cars, totalLaps);
 
         List<Car> order = finishingOrder(cars);
         int position = 1;
@@ -152,10 +201,10 @@ public final class RaceSimulator {
         for(Car car : order)
             car.points = (car.status.isClassified() ? scoring.pointsForPosition(car.position) : 0)
                 + (car.gridPosition == 1 ? scoring.getPoleBonus() : 0) + (car.fastestLap ? scoring.getFastestLapBonus() : 0) + car.stagePoints;
-        assignLaps(order, totalLaps, timing, stageEnds.isEmpty());
-        assignTimes(order, totalLaps, world.lapMillisFor(seriesId, track, year), timing);
+        assignLaps(order, totalLaps, timing, stageEnds.isEmpty() && !early);
+        assignTimes(order, totalLaps, world.lapMillisFor(seriesId, track, year) * events.timeFactor(conditions, totalLaps), timing);
 
-        return world.addRaceResult(seriesId, order.stream().flatMap(c -> c.toEntries().stream()).toList());
+        return world.addRaceResult(seriesId, order.stream().flatMap(c -> c.toEntries().stream()).toList(), conditions);
     }
 
     private static Season currentSeason(World world){
@@ -193,15 +242,15 @@ public final class RaceSimulator {
         return order;
     }
 
-    // Highest race roll among classified cars, then highest effective rating, then a
+    // Highest race roll (best stint roll with pit stops) among classified cars, then highest effective rating, then a
     // draw. A holder outside the scoring system's cutoff means nobody gets it.
     private void awardFastestLap(List<Car> order, ScoringSystem scoring){
         List<Car> eligible = order.stream().filter(c -> c.status.isEligibleForFastestLap()).toList();
         if(eligible.isEmpty())
             return;
-        int bestRoll = eligible.stream().mapToInt(c -> c.raceRoll).max().getAsInt();
-        double bestRating = eligible.stream().filter(c -> c.raceRoll == bestRoll).mapToDouble(c -> c.effective).max().getAsDouble();
-        List<Car> contenders = eligible.stream().filter(c -> c.raceRoll == bestRoll && c.effective == bestRating).toList();
+        int bestRoll = eligible.stream().mapToInt(Car::fastestLapRoll).max().getAsInt();
+        double bestRating = eligible.stream().filter(c -> c.fastestLapRoll() == bestRoll).mapToDouble(c -> c.effective).max().getAsDouble();
+        List<Car> contenders = eligible.stream().filter(c -> c.fastestLapRoll() == bestRoll && c.effective == bestRating).toList();
         Car holder = contenders.size() == 1 ? contenders.get(0) : contenders.get(dice.draw(contenders.size()));
         if(scoring.isEligibleForFastestLap(holder.position))
             holder.fastestLap = true;
@@ -215,9 +264,7 @@ public final class RaceSimulator {
     // rating, grid order breaking ties), then each stage among the cars still running, then
     // each starter's bonus and race score for the run to the finish
     private void runStages(List<Car> cars, List<Car> grid, List<Integer> ends, int totalLaps, RaceRules raceRules, ScoringSystem scoring, TimingRules timing){
-        List<Car> byRaw = cars.stream().filter(c -> c.gridPosition > 0)
-            .sorted(Comparator.comparingDouble((Car c) -> -raceRules.scoreRoll(c.raceRoll) * c.effective).thenComparingInt(c -> c.gridPosition)).toList();
-        drawDnfLaps(byRaw, totalLaps, timing);
+        drawDnfLaps(byRawScore(cars, raceRules), totalLaps, timing);
         java.util.Map<Car, Integer> previous = new java.util.HashMap<>();
         for(Car car : grid){
             previous.put(car, car.gridPosition);
@@ -251,8 +298,226 @@ public final class RaceSimulator {
         for(Car car : grid){
             Integer position = previous.get(car);
             car.gridBonus = position == null ? 0 : raceRules.stageBonusPercent(position, previousCount, totalLaps, totalLaps - lastEnd);
-            car.raceScore = round2(raceRules.scoreRoll(car.raceRoll) * car.effective * (1 + car.gridBonus / 100.0));
         }
+    }
+
+    private static List<Car> byRawScore(List<Car> cars, RaceRules raceRules){
+        return cars.stream().filter(c -> c.gridPosition > 0)
+            .sorted(Comparator.comparingDouble((Car c) -> -raceRules.scoreRoll(c.raceRoll) * c.effective).thenComparingInt(c -> c.gridPosition)).toList();
+    }
+
+    // Every starter's race score, after running its stints in a race with pit stops
+    private void score(World world, List<Car> cars, int totalLaps){
+        RaceRules raceRules = world.getRules().race();
+        for(Car car : cars)
+            if(car.gridPosition > 0)
+                score(car, world.getRules());
+        if(conditions.isPlain())
+            return;
+        // Rain, safety cars: the cars that ran the whole race are worked out together
+        List<Car> ran = cars.stream().filter(c -> c.gridPosition > 0 && (c.status == FinishStatus.FINISHED || c.status == FinishStatus.DSQ)).toList();
+        int restarts = conditions.restarts(totalLaps).size();
+        for(Car car : ran){
+            List<Integer> rolls = new ArrayList<>();
+            for(int i = 0; i < restarts; i++)
+                rolls.add(dice.roll(raceRules.dieSides()));
+            car.restartRolls = List.copyOf(rolls);
+        }
+        double[] scores = RaceRun.scores(world.getRules(), conditions, pits == null ? null : pits.strategy(), totalLaps, ran.stream()
+            .map(c -> new RaceRun.Car(c.effective, world.wetSkill(c.driverIds()), c.gridBonus, c.ratings.tyreWear(), c.raceRoll, c.stints, c.restartRolls)).toList());
+        for(int i = 0; i < scores.length; i++)
+            ran.get(i).raceScore = scores[i];
+    }
+
+    private void score(Car car, Rules rules){
+        RaceRules raceRules = rules.race();
+        boolean ranTheRace = car.status == FinishStatus.FINISHED || car.status == FinishStatus.DSQ;
+        int laps = ranTheRace ? pits == null ? 0 : pits.totalLaps() : car.laps;
+        if(pits != null && car.status != FinishStatus.DNS && laps > 0)
+            car.stints = conditions.isPlain() ? runStints(car, laps, raceRules) : runStintsThrough(car, laps, raceRules, rules.events());
+        car.raceScore = RaceStrategy.raceScore(raceRules, pits == null ? null : pits.strategy(), car.stints, car.raceRoll, ranTheRace, car.ratings.tyreWear(), car.effective, car.gridBonus);
+    }
+
+    // The engineer picks a plan: each one's cost for this car, judged the better the better the
+    // engineer. Types are raced in a random order, and stops come near the laps they should.
+    private List<Stint> runStints(Car car, int laps, RaceRules raceRules){
+        PitRules rules = pits.rules();
+        RaceStrategy strategy = pits.strategy();
+        double error = Math.max(0, (BEST_ENGINEER - car.strategy) / (BEST_ENGINEER - AVERAGE_ENGINEER));
+        double usualStop = rules.stopSeconds(car.ratings.pitCrew(), pits.center());
+        RaceStrategy.Plan best = null;
+        double bestLoss = 0;
+        for(RaceStrategy.Plan plan : strategy.plans()){
+            double judged = strategy.planLoss(plan.stintsOn(), car.ratings.tyreWear(), usualStop) + (error == 0 ? 0 : error * dice.between(-rules.planNoise(), rules.planNoise()));
+            if(best == null || judged < bestLoss){
+                best = plan;
+                bestLoss = judged;
+            }
+        }
+        List<Integer> bag = new ArrayList<>();
+        for(int t = 0; t < best.stintsOn().length; t++)
+            for(int n = 0; n < best.stintsOn()[t]; n++)
+                bag.add(t);
+        List<Stint> stints = new ArrayList<>();
+        int total = pits.totalLaps(), from = 0;
+        double ideal = 0;
+        for(int left = bag.size(); left > 0; left--){
+            int tyre = bag.remove(left == 1 ? 0 : dice.draw(left));
+            double share = strategy.idealShare(tyre, best.stintsOn());
+            ideal += share;
+            int end = total;
+            if(left > 1){   // at least a lap for this stint and each one after it
+                double spread = error * rules.stopSpread() * share;
+                end = (int) Math.round(total * (ideal + (spread == 0 ? 0 : dice.between(-spread, spread))));
+                end = Math.max(from + 1, Math.min(total - (left - 1), end));
+            }
+            boolean last = end >= laps;   // a car that retires does so on its way, before any stop
+            int roll = dice.roll(raceRules.dieSides());
+            stints.add(new Stint(tyre, Math.min(end, laps) - from, roll, last ? 0 : stopMillis(car, rules)));
+            if(last)
+                break;
+            from = end;
+        }
+        return List.copyOf(stints);
+    }
+
+    // Stints in a race with rain or safety cars, decided lap by lap with only what's known so far.
+    // Planned stops come when they're due; a safety car is a cheap chance to stop, if
+    // that's the quicker way home, and rain coming or going needs other tyres. The better an engineer's
+    // reactions, the likelier they take the chance and the sooner they change. A red flag is a
+    // free change for everyone.
+    private List<Stint> runStintsThrough(Car car, int laps, RaceRules raceRules, EventRules events){
+        PitRules rules = pits.rules();
+        RaceStrategy strategy = pits.strategy();
+        int total = pits.totalLaps();
+        double error = Math.max(0, (BEST_ENGINEER - car.strategy) / (BEST_ENGINEER - AVERAGE_ENGINEER));
+        double slowness = Math.max(0, (BEST_ENGINEER - car.reactions) / (BEST_ENGINEER - AVERAGE_ENGINEER));
+        double usualStop = rules.stopSeconds(car.ratings.pitCrew(), pits.center());
+        double saved = (1 - events.cautionStop()) * rules.laneSeconds();   // by stopping behind the safety car
+        java.util.Map<Integer, Double> views = new java.util.HashMap<>();   // one view of each tyre for the whole race
+        java.util.function.IntToDoubleFunction noise = t -> error == 0 ? 0 : views.computeIfAbsent(t, k -> error * dice.between(-rules.planNoise(), rules.planNoise()));
+        List<Stint> stints = new ArrayList<>();
+        int from = 0, changeAt = -1;
+        RaceConditions.Sky noticed = conditions.skyOn(1);
+        RaceStrategy.Choice choice = strategy.choose(total, noticed.ordinal(), car.ratings.tyreWear(), usualStop, noise, strategy.startOfRule());
+        java.util.Set<io.rollingstart.TyreSupply.Kind> used = strategy.ruleAfter(strategy.startOfRule(), choice.tyre());   // null: nothing more to use
+        int due = due(choice, total, error, rules, used != null);
+        for(int lap = 1; lap < laps; lap++){
+            int now = lap, left = total - lap;
+            RaceConditions.Sky sky = conditions.skyOn(lap);
+            RaceConditions.Caution caution = conditions.cautions().stream().filter(c -> c.covers(now)).findFirst().orElse(null);
+            boolean red = caution != null && caution.red();
+            if(sky != noticed){
+                noticed = sky;
+                changeAt = lap + (int) Math.round(slowness * dice.between(0, 2));
+            }
+            boolean wrong = strategy.wetness(choice.tyre()) != sky.ordinal();
+            boolean worthIt = wrong && events.wrongTyre(strategy.wetness(choice.tyre()), sky) * left * strategy.lapSeconds() > usualStop;
+            boolean stop = lap - from >= due || (worthIt && lap >= changeAt);
+            if(!stop && caution != null && lap == caution.from())
+                stop = (worthIt || (!red && strategy.betterNow(choice.tyre(), lap - from, due - (lap - from), left, sky.ordinal(), car.ratings.tyreWear(), usualStop - saved, usualStop, used))) && dice.chance(Math.max(0, Math.min(1, 1 - 0.45 * slowness)));
+            if(!stop && !red)
+                continue;
+            int millis = red ? 0 : stopMillis(car, rules, caution == null ? 0 : saved);
+            stints.add(new Stint(choice.tyre(), lap - from, dice.roll(raceRules.dieSides()), millis));
+            from = lap;
+            choice = strategy.choose(left, conditions.skyOn(lap).ordinal(), car.ratings.tyreWear(), usualStop, noise, used);
+            used = strategy.ruleAfter(used, choice.tyre());
+            due = due(choice, left, error, rules, used != null);
+        }
+        stints.add(new Stint(choice.tyre(), laps - from, dice.roll(raceRules.dieSides()), 0));
+        return List.copyOf(stints);
+    }
+
+    // How long to run the tyres chosen, give or take; to the flag if they'll last, unless
+    // another kind still has to be used
+    private int due(RaceStrategy.Choice choice, int left, double error, PitRules rules, boolean mustStop){
+        if(mustStop && left > 1)
+            return Math.min(left - 1, due(new RaceStrategy.Choice(choice.tyre(), Math.min(left - 1, choice.laps()), choice.cost()), left, error, rules, false));
+        if(choice.laps() >= left)
+            return Integer.MAX_VALUE;
+        double spread = error * rules.stopSpread();
+        return Math.max(1, (int) Math.round(choice.laps() * (1 + (spread == 0 ? 0 : dice.between(-spread, spread)))));
+    }
+
+    // The day's weather: ovals wait for a dry track
+    private RaceConditions weather(TrackType type, double rainChance, int totalLaps, EventRules events){
+        if(!(rainChance > 0) || !dice.chance(Math.min(1, rainChance)))
+            return RaceConditions.CLEAR;
+        if(type == TrackType.OVAL)
+            return new RaceConditions(List.of(), true, List.of());
+        RaceConditions.Sky dry = RaceConditions.Sky.DRY, damp = RaceConditions.Sky.DAMP, wet = RaceConditions.Sky.WET;
+        RaceConditions.Sky rain = dice.chance(events.heavyRain()) ? wet : damp;
+        double kind = dice.fraction();
+        List<RaceConditions.Spell> spells = new ArrayList<>();
+        int change = totalLaps < 4 ? 1 : 1 + (int) Math.round(totalLaps * dice.between(0.15, 0.85));
+        if(change <= 1 || change > totalLaps || kind < events.rainAllRace())
+            spells.add(new RaceConditions.Spell(1, rain));
+        else if(kind < events.rainAllRace() + events.rainArrives()){
+            spells.add(new RaceConditions.Spell(1, dry));
+            spells.add(new RaceConditions.Spell(change, rain));
+        }
+        else{   // a wet track is damp for a while before it's dry
+            spells.add(new RaceConditions.Spell(1, rain));
+            int drying = rain == wet ? Math.max(1, totalLaps / 8) : 0;
+            if(drying > 0)
+                spells.add(new RaceConditions.Spell(change, damp));
+            if(change + drying <= totalLaps)
+                spells.add(new RaceConditions.Spell(change + drying, dry));
+        }
+        return new RaceConditions(spells, false, List.of());
+    }
+
+    // Safety cars and red flags: from cars stopping on track, more of them on ovals once one has
+    // been out, and from heavy rain
+    private RaceConditions withCautions(RaceConditions weather, List<Car> cars, TrackType type, int totalLaps, double lapKm, EventRules events){
+        if(totalLaps < events.minLaps())
+            return weather;
+        double chance = events.cautionScale() * switch(type){
+            case ROAD -> events.roadCaution();
+            case OVAL -> events.ovalCaution();
+            case STREET -> events.streetCaution();
+        };
+        record Trouble(int lap, Long driver, boolean storm){}
+        List<Trouble> troubles = new ArrayList<>();
+        for(Car car : cars)
+            if((car.status == FinishStatus.DNF_CLASSIFIED || car.status == FinishStatus.DNF_NOT_CLASSIFIED)
+                    && dice.chance(Math.min(1, chance * (weather.skyOn(car.laps + 1) == RaceConditions.Sky.DRY ? 1 : events.wetCaution()))))
+                troubles.add(new Trouble(car.laps + 1, car.crew.get(0).driverId(), false));
+        for(RaceConditions.Spell s : weather.weather())
+            if(s.sky() == RaceConditions.Sky.WET && events.stormStop() > 0 && dice.chance(events.stormStop()))
+                troubles.add(new Trouble(Math.min(totalLaps, s.fromLap() + dice.roll(5)), null, true));
+        troubles.sort(Comparator.comparingInt(Trouble::lap));
+        List<RaceConditions.Caution> cautions = new ArrayList<>();
+        int next = 0, last = 0;
+        Trouble again = null;
+        while(next < troubles.size() || again != null){
+            Trouble t = again != null && (next >= troubles.size() || again.lap() < troubles.get(next).lap()) ? again : troubles.get(next);
+            if(t == again)
+                again = null;
+            else
+                next++;
+            if(t.lap() <= last + 1 || t.lap() > totalLaps)
+                continue;   // the safety car is already out
+            boolean red = t.storm() || (events.redFlag() > 0 && dice.chance(events.redFlag()));
+            int laps = red ? 1 : Math.max(2, Math.min(8, (int) Math.round(events.cautionKm() / lapKm) + dice.roll(3) - 2));
+            last = Math.min(totalLaps, t.lap() + laps - 1);
+            cautions.add(new RaceConditions.Caution(t.lap(), last, red, t.driver()));
+            if(type == TrackType.OVAL && events.ovalFollowUp() > 0 && dice.chance(events.ovalFollowUp()))
+                again = new Trouble(last + 1 + dice.roll(Math.max(2, totalLaps / 8)), null, false);
+        }
+        return new RaceConditions(weather.weather(), weather.rainDelayed(), cautions);
+    }
+
+    private int stopMillis(Car car, PitRules rules){
+        return stopMillis(car, rules, 0);
+    }
+    private int stopMillis(Car car, PitRules rules, double saved){
+        double seconds = rules.stopSeconds(car.ratings.pitCrew(), pits.center()) - saved + dice.between(-rules.stopVariation(), rules.stopVariation());
+        double slow = rules.slowStopChance(car.ratings.pitCrew(), pits.center());
+        if(slow > 0 && dice.chance(slow))
+            seconds += dice.between(rules.slowStopMin(), rules.slowStopMax());
+        return (int) Math.max(1, Math.round(seconds * 10)) * 100;   // to the tenth, which also keeps saves smaller
     }
 
     private static boolean runningAt(Car car, int lap){
@@ -350,6 +615,10 @@ public final class RaceSimulator {
         final long teamId;
         final double teamRating;
         final double teamAdjustment;
+        final TeamRatingSnapshot ratings;   // 2.0: for the DNF odds, tyre wear and pit crew
+        List<Stint> stints = List.of();
+        List<Integer> restartRolls = List.of();
+        double strategy = AVERAGE_ENGINEER, reactions = AVERAGE_ENGINEER;   // the engineer's
         final double effective;
         int qualifyingRoll;
         double qualifyingScore;
@@ -367,8 +636,17 @@ public final class RaceSimulator {
         int[] stagePositions = new int[0];
         int stagePoints;
 
+        List<Long> driverIds(){
+            return crew.stream().map(Member::driverId).toList();
+        }
+
+        int fastestLapRoll(){
+            return Stint.bestRoll(stints, raceRoll);
+        }
+
         // Effective rating: the crew's average rating with their adjustments, plus the team's
-        Car(List<Member> crew, int car, long teamId, double teamRating, double teamAdjustment){
+        Car(List<Member> crew, int car, long teamId, double teamRating, double teamAdjustment, TeamRatingSnapshot ratings){
+            this.ratings = ratings;
             this.crew = List.copyOf(crew);
             this.car = car;
             this.teamId = teamId;
@@ -396,7 +674,7 @@ public final class RaceSimulator {
                 status,
                 position > 0 ? OptionalInt.of(position) : OptionalInt.empty(),
                 points, gridPosition == 1, fastestLap,
-                java.util.Arrays.stream(stageRolls).boxed().toList(), java.util.Arrays.stream(stagePositions).boxed().toList(), stagePoints, car);
+                java.util.Arrays.stream(stageRolls).boxed().toList(), java.util.Arrays.stream(stagePositions).boxed().toList(), stagePoints, car, stints, restartRolls);
         }
     }
 }

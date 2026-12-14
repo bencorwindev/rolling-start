@@ -5,7 +5,8 @@ package io.rollingstart;
 public enum AbsenceReason {
     INJURY("Injury", true),
     ILLNESS("Illness", true),
-    CALL_UP("Call-up", false);
+    CALL_UP("Call-up", false),
+    RESTED("Rested", false);   // 2.0: an owner left them out of a race
 
     private final String displayName;
     private final boolean medical;

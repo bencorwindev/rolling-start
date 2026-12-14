@@ -176,6 +176,7 @@ public final class GameServer {
 
     private Object route(String method, String path, Map<String, String> query, JsonObject body) throws IOException {
         boolean post = method.equals("POST");
+        requireNotOrganizationMode(path);
         switch(path){
             case "/state": return state();
             case "/saves": return game.saves().list();
@@ -187,6 +188,239 @@ public final class GameServer {
                 requirePost(post);
                 game.quickStart(string(body, "name"));
                 return state();
+            case "/organization-mode": {   // 2.0
+                requirePost(post);
+                Game.NewOwner newOwner = new Game.NewOwner(string(body, "owner"), (int) number(body, "age"),
+                    OwnerViews.nationality(string(body, "nationality")), io.rollingstart.Gender.valueOf(string(body, "gender")), io.rollingstart.ManagementStyle.valueOf(string(body, "style")),
+                    io.rollingstart.StartingMoney.valueOf(string(body, "money")));
+                if(present(body, "firstYear"))   // they build it themselves
+                    game.buildOrganizationMode(string(body, "name"), (int) number(body, "firstYear"), newOwner);
+                else
+                    game.organizationMode(string(body, "name"), present(body, "source") ? string(body, "source") : null, newOwner);
+                return state();
+            }
+            case "/styles": return PlayerViews.styles();
+            case "/player": return PlayerViews.player(game.requireWorld());
+            case "/player/found":
+                requirePost(post);
+                game.found((long) number(body, "seriesId"), string(body, "organization"), string(body, "team"), OwnerViews.nationality(string(body, "nationality")));
+                return state();
+            case "/player/take":   // buys an organization, or takes over one in debt
+                requirePost(post);
+                new io.rollingstart.engine.PlayerEngine(game.dice()).take(game.requireWorld(), (long) number(body, "organizationId"));
+                game.autosave();
+                return state();
+            case "/player/retire":
+                requirePost(post);
+                retire(body);
+                game.openVotes(game.requireWorld());
+                game.autosave();
+                return state();
+            case "/player/find-buyer":
+                requirePost(post);
+                new io.rollingstart.engine.Succession(game.dice(), game.names()).findBuyer(game.requireWorld());
+                game.autosave();
+                return PlayerViews.player(game.requireWorld());
+            case "/player/sell":
+                requirePost(post);
+                new io.rollingstart.engine.Succession(game.dice(), game.names()).sell(game.requireWorld());
+                game.openVotes(game.requireWorld());   // out of trouble
+                game.autosave();
+                return state();
+            case "/legacy": return OwnerViews.legacy(game.requireWorld(), longParam(query, "owner"));
+            case "/family": return OwnerViews.family(game.requireWorld(), longParam(query, "id"));
+            case "/player/style":
+                requirePost(post);
+                game.requireWorld().changePlayerStyle(io.rollingstart.ManagementStyle.valueOf(string(body, "style")));
+                game.autosave();
+                return state();
+            case "/player/money": {   // positive into the organization, negative out of it
+                requirePost(post);
+                long own = ownOrganization(), amount = (long) number(body, "amount");
+                if(amount > 0)
+                    game.requireWorld().owners().putIn(own, amount);
+                else
+                    game.requireWorld().owners().takeOut(own, -amount);
+                game.openVotes(game.requireWorld());   // out of trouble
+                game.autosave();
+                return state();
+            }
+            case "/player/cut": {
+                requirePost(post);
+                long cut = (long) number(body, "teamId");
+                if(game.requireWorld().team(cut).getOrganizationId() != ownOrganization())
+                    throw new IllegalArgumentException("That isn't your team");
+                game.requireWorld().foldTeam(cut);
+                game.openVotes(game.requireWorld());
+                game.autosave();
+                return state();
+            }
+            case "/player/area": {
+                requirePost(post);
+                DecisionViews.own(game.requireWorld());
+                game.runArea(io.rollingstart.StaffArea.valueOf(string(body, "area")), body.get("yours").getAsBoolean());
+                return state();
+            }
+            case "/player/contracts": return DecisionViews.contracts(game.requireWorld());
+            case "/player/lineups": return DecisionViews.lineups(game.requireWorld());
+            case "/player/drops": return DecisionViews.drops(game.requireWorld());
+            case "/player/academy": return DecisionViews.academy(game.requireWorld());
+            case "/player/engineers": return DecisionViews.engineers(game.requireWorld());
+            case "/player/mood":
+                return Map.of("mood", DecisionViews.mood(game.requireWorld(), (long) number(body, "driverId"), game.requireWorld().team((long) number(body, "teamId")),
+                    io.rollingstart.ContractType.valueOf(string(body, "type")), (long) number(body, "salary")));
+            case "/player/offer": {
+                requirePost(post);
+                requireRuns(io.rollingstart.StaffArea.CONTRACTS);
+                boolean accepted = new io.rollingstart.engine.OfferEngine(game.dice()).offer(game.requireWorld(), ownOrganization(), (long) number(body, "driverId"), (long) number(body, "teamId"),
+                    io.rollingstart.ContractType.valueOf(string(body, "type")), (int) number(body, "seasons"), (long) number(body, "salary")).isPresent();
+                game.autosave();
+                return Map.of("accepted", accepted, "state", state());
+            }
+            case "/player/market": return DecisionViews.market(game.requireWorld(), game.dice());
+            case "/player/bid-mood": {
+                io.rollingstart.engine.MarketRounds moods = new io.rollingstart.engine.MarketRounds(game.dice());
+                long asked = (long) number(body, "driverId"), pay = (long) number(body, "salary");
+                DecisionViews.own(game.requireWorld());
+                if(!present(body, "teamId"))
+                    return Map.of("mood", DecisionViews.matchMood(game.requireWorld(), moods, asked, pay));
+                requireOwnTeam((long) number(body, "teamId"));
+                return Map.of("mood", DecisionViews.bidMood(game.requireWorld(), moods, asked, game.requireWorld().team((long) number(body, "teamId")), pay));
+            }
+            case "/player/bid":
+                requirePost(post);
+                new io.rollingstart.engine.MarketRounds(game.dice()).bid(game.requireWorld(), (long) number(body, "driverId"), (long) number(body, "teamId"), (int) number(body, "seasons"), (long) number(body, "salary"));
+                game.autosave();
+                return state();
+            case "/player/bid-withdraw":
+                requirePost(post);
+                new io.rollingstart.engine.MarketRounds(game.dice()).withdraw(game.requireWorld(), (long) number(body, "driverId"));
+                game.autosave();
+                return state();
+            case "/player/match":
+                requirePost(post);
+                new io.rollingstart.engine.MarketRounds(game.dice()).match(game.requireWorld(), (long) number(body, "driverId"), present(body, "salary") ? (Long) (long) number(body, "salary") : null);
+                game.autosave();
+                return state();
+            case "/player/reserves": {
+                requirePost(post);
+                List<Long> named = new java.util.ArrayList<>();
+                body.getAsJsonArray("drivers").forEach(d -> named.add(d.getAsLong()));
+                game.requireWorld().chooseReserves((long) number(body, "teamId"), named);
+                game.autosave();
+                return state();
+            }
+            case "/player/market-skip":
+                requirePost(post);
+                game.skipMarket();
+                return state();
+            case "/player/release": {
+                requirePost(post);
+                requireRuns(io.rollingstart.StaffArea.CONTRACTS);
+                long released = (long) number(body, "contractId");
+                requireOwnTeam(game.requireWorld().seatContract(released).getTeamId());
+                game.requireWorld().terminateContract(released, io.rollingstart.ContractEndReason.RELEASE_CLAUSE);
+                game.autosave();
+                return state();
+            }
+            case "/player/drop": {
+                requirePost(post);
+                long dropped = (long) number(body, "contractId");
+                requireOwnTeam(game.requireWorld().seatContract(dropped).getTeamId());
+                new io.rollingstart.engine.MidSeasonMarket(game.dice()).drop(game.requireWorld(), dropped, present(body, "driverId") ? (Long) (long) number(body, "driverId") : null);
+                game.autosave();
+                return state();
+            }
+            case "/player/rest":
+                requirePost(post);
+                game.requireWorld().restDriver((long) number(body, "driverId"), body.get("rested").getAsBoolean());
+                game.autosave();
+                return state();
+            case "/player/stand-ins":
+                requirePost(post);
+                game.requireWorld().chooseStandIns((long) number(body, "teamId"), driverIds(body));
+                game.autosave();
+                return state();
+            case "/player/academy-targets":
+                requirePost(post);
+                game.requireWorld().chooseAcademyTargets(driverIds(body));
+                game.autosave();
+                return DecisionViews.academy(game.requireWorld());
+            case "/player/academy-let-go": {
+                requirePost(post);
+                requireRuns(io.rollingstart.StaffArea.ACADEMY);
+                World academyWorld = game.requireWorld();
+                long member = (long) number(body, "driverId");
+                academyWorld.exitAcademy(academyWorld.academyOf(member, academyWorld.upcomingYear()).filter(a -> a.getOrganizationId() == ownOrganization())
+                    .orElseThrow(() -> new IllegalArgumentException("They aren't in your academy")).getId(), io.rollingstart.AcademyExitReason.DROPPED);
+                game.autosave();
+                return DecisionViews.academy(academyWorld);
+            }
+            case "/player/engineer-hire":
+                requirePost(post);
+                boolean hired = new io.rollingstart.engine.EngineerEngine(game.dice(), game.names()).hireFor(game.requireWorld(), (long) number(body, "engineerId"), (long) number(body, "teamId"), (int) number(body, "seasons"), (long) number(body, "salary")).isPresent();
+                game.autosave();
+                return Map.of("accepted", hired);
+            case "/player/engineer-mood":
+                requireOwnTeam((long) number(body, "teamId"));
+                return Map.of("mood", DecisionViews.engineerMood(game.requireWorld(), (long) number(body, "engineerId"), (long) number(body, "teamId"), (long) number(body, "salary")));
+            case "/player/spending": return DecisionViews.spending(game.requireWorld());
+            case "/player/spend":
+                requirePost(post);
+                requireRuns(io.rollingstart.StaffArea.SPENDING);
+                new io.rollingstart.engine.DevelopmentEngine(game.dice()).develop(game.requireWorld(), spendingPlan(body));
+                game.autosave();
+                return DecisionViews.spending(game.requireWorld());
+            case "/player/engineer-let-go":
+                requirePost(post);
+                new io.rollingstart.engine.EngineerEngine(game.dice(), game.names()).letGo(game.requireWorld(), (long) number(body, "engineerId"));
+                game.autosave();
+                return DecisionViews.engineers(game.requireWorld());
+            case "/player/found-team": {
+                requirePost(post);
+                Optional<io.rollingstart.Proposal> vote = new io.rollingstart.engine.PlayerEngine(game.dice()).foundAnother(game.requireWorld(), (long) number(body, "seriesId"), string(body, "team"), OwnerViews.nationality(string(body, "nationality")), game.names());
+                game.autosave();
+                Map<String, Object> founded = new LinkedHashMap<>();
+                founded.put("founded", vote.map(io.rollingstart.Proposal::passed).orElse(true));
+                founded.put("vote", vote.map(v -> VoteViews.proposal(game.requireWorld(), v)).orElse(null));
+                return founded;
+            }
+            case "/player/votes": return VoteViews.votes(game.requireWorld());
+            case "/player/ideas": return VoteViews.ideas(game.requireWorld(), longParam(query, "series"));
+            case "/player/guess": {
+                World votersOf = game.requireWorld();
+                long voting = (long) number(body, "seriesId");
+                io.rollingstart.Proposal.Idea idea = idea(body);
+                if(idea.kind() == io.rollingstart.Proposal.Kind.NEW_TEAM){
+                    if(!io.rollingstart.engine.VoteEngine.needsVote(votersOf, voting))
+                        return Map.of("noVote", true);
+                    return VoteViews.guess(votersOf, voting, idea, new io.rollingstart.Proposal.Applicant("", null, ownOrganization(), null), null);
+                }
+                if(!io.rollingstart.engine.VoteEngine.mayPropose(votersOf, voting, idea))
+                    throw new IllegalArgumentException("That can't be proposed now");
+                return VoteViews.guess(votersOf, voting, idea, null, null);
+            }
+            case "/player/propose": {
+                requirePost(post);
+                io.rollingstart.Proposal made = new io.rollingstart.engine.VoteEngine(game.dice(), game.names()).propose(game.requireWorld(), (long) number(body, "seriesId"), idea(body));
+                game.autosave();
+                return VoteViews.proposal(game.requireWorld(), made);
+            }
+            case "/player/vote": {
+                requirePost(post);
+                io.rollingstart.Proposal held = new io.rollingstart.engine.VoteEngine(game.dice(), game.names()).cast(game.requireWorld(), (long) number(body, "id"), body.get("yes").getAsBoolean());
+                game.autosave();
+                return VoteViews.proposal(game.requireWorld(), held);
+            }
+            case "/player/continue":
+                requirePost(post);
+                game.carryOn();
+                return state();
+            case "/universe/random-tracks":
+                requirePost(post);
+                io.rollingstart.engine.TrackGenerator.add(game.requireWorld(), (int) number(body, "count"), game.dice(), game.names());
+                game.autosave();
+                return universe();
             case "/delete-save":
                 requirePost(post);
                 String doomed = SaveManager.checkName(string(body, "name"));
@@ -248,9 +482,20 @@ public final class GameServer {
             case "/tracks": return tracks();
             case "/universe": return universe();
             case "/track-list": return TrackViews.tracks(game.requireWorld());
+            case "/race": return StoryViews.race(game.requireWorld(), longParam(query, "id"));   // 2.0
             case "/track": return TrackViews.track(game.requireWorld(), longParam(query, "id"));
             case "/drivers": return BrowseViews.drivers(game.requireWorld(), query.get("filter"), query.get("q"));
             case "/driver": return BrowseViews.driver(game.requireWorld(), longParam(query, "id"));
+            case "/engineer": return EngineerViews.engineer(game.requireWorld(), longParam(query, "id"), BrowseViews.currentYear(game.requireWorld()));
+            case "/owners": return OwnerViews.owners(game.requireWorld());   // 2.0
+            case "/owner": return OwnerViews.owner(game.requireWorld(), longParam(query, "id"));
+            case "/owner/edit": {
+                requirePost(post);
+                long ownerId = (long) number(body, "id");
+                game.requireWorld().owners().describe(ownerId, string(body, "name"), (int) number(body, "born"), OwnerViews.nationality(string(body, "nationality")));
+                game.autosave();
+                return OwnerViews.owner(game.requireWorld(), ownerId);
+            }
             case "/teams": return BrowseViews.teams(game.requireWorld());
             case "/team": return BrowseViews.team(game.requireWorld(), longParam(query, "id"));
             case "/organizations": return BrowseViews.organizations(game.requireWorld());
@@ -313,11 +558,16 @@ public final class GameServer {
                 requirePost(post);
                 requireStructureOpen();
                 World seriesWorld = game.requireWorld();
+                requireTyreChoice(seriesWorld, body, null);
                 // 1.3.1: everything checked before the series is added (a refused setting left a half-made series)
-                seriesWorld.addSeries(string(body, "name"), (long) number(body, "pyramidId"), (int) number(body, "tier"), (int) number(body, "carsPerTeam"),
+                Series addedSeries = seriesWorld.addSeries(string(body, "name"), (long) number(body, "pyramidId"), (int) number(body, "tier"), (int) number(body, "carsPerTeam"),
                     (int) number(body, "minTeams"), (int) number(body, "maxTeams"), (long) number(body, "scoringSystemId"), raceLength(body),
                     body.has("stages") ? (int) number(body, "stages") : 1, body.has("playoffs") && !body.get("playoffs").isJsonNull() ? playoffFormat(body) : null,
                     specShare(body), discipline(body));
+                seriesWorld.changeElectric(addedSeries.getId(), electric(body));
+                if(pitStops(body))
+                    chooseTyres(seriesWorld, addedSeries.getId(), body);
+                seriesWorld.changeSafetyCars(addedSeries.getId(), safetyCars(body));
                 game.autosave();
                 return universe();
             }
@@ -330,6 +580,7 @@ public final class GameServer {
                     string(body, "className"), (int) number(body, "carsPerTeam"), (int) number(body, "minTeams"), (int) number(body, "maxTeams"), number(body, "paceOffsetPercent") / 100.0);
                 if(specShare(body) != null)
                     classWorld.changeSpec(addedClass.getId(), specShare(body));
+                classWorld.changeElectric(addedClass.getId(), electric(body));
                 game.autosave();
                 return universe();
             }
@@ -358,6 +609,7 @@ public final class GameServer {
                 int min = (int) number(body, "minTeams"), max = (int) number(body, "maxTeams"), cars = (int) number(body, "carsPerTeam");
                 long scoringId = (long) number(body, "scoringSystemId");
                 io.rollingstart.RaceLength length = raceLength(body);
+                requireTyreChoice(world, body, target.getTyres().orElse(null));
                 if(min != target.getMinTeams() || max != target.getMaxTeams())
                     world.changeTeamLimits(target.getId(), min, max);
                 if(cars != target.getCarsPerTeam())
@@ -366,6 +618,8 @@ public final class GameServer {
                     world.changeDriversPerCar(target.getId(), (int) number(body, "driversPerCar"));
                 if(body.has("specPercent") && !java.util.Objects.equals(specShare(body), target.getSpecShare().orElse(null)))
                     world.changeSpec(target.getId(), specShare(body));   // classes set their own
+                if(body.has("electric") && electric(body) != target.isElectric())
+                    world.changeElectric(target.getId(), electric(body));
                 if(body.has("discipline") && !target.isClass() && discipline(body) != target.getDiscipline())
                     world.changeDiscipline(target.getId(), discipline(body));
                 if(target.isClass()){   // a class follows its host for everything else
@@ -376,8 +630,23 @@ public final class GameServer {
                 }
                 if(scoringId != target.getScoringSystemId())
                     world.changeScoringSystem(target.getId(), scoringId);
-                if(!length.equals(target.getRaceLength()))
+                boolean longer = !length.equals(target.getRaceLength());   // or shorter
+                if(longer)
                     world.changeRaceLength(target.getId(), length);
+                if(body.has("safetyCars") && safetyCars(body) != target.hasSafetyCars())
+                    world.changeSafetyCars(target.getId(), safetyCars(body));
+                if(body.has("pitStops") && pitStops(body) != target.getTyres().isPresent()){
+                    if(pitStops(body))
+                        chooseTyres(world, target.getId(), body);
+                    else
+                        world.changeTyres(target.getId(), null);
+                }
+                else if(target.getTyres().isPresent() && pickedTyres(body))
+                    chooseTyres(world, target.getId(), body);
+                else if(longer && target.getTyres().isPresent())
+                    tyres().refit(world, target.getId());
+                if(body.has("twoTyreTypes") && target.getTyres().filter(t -> t.twoTypes() != twoTypes(body)).isPresent())
+                    world.changeTyres(target.getId(), target.getTyres().get().withTwoTypes(twoTypes(body)));
                 if(body.has("stages") && (int) number(body, "stages") != target.getStages())
                     world.changeStages(target.getId(), (int) number(body, "stages"));
                 if(body.has("playoffs")){
@@ -396,6 +665,11 @@ public final class GameServer {
                     world.renameTrack(target.getId(), string(body, "name"));
                 if(body.has("layoutName") && !body.get("layoutName").getAsString().strip().equals(target.getLayoutName().orElse("")))
                     world.renameLayout(target.getId(), body.get("layoutName").getAsString());   // 1.4; blank clears a main track's
+                if(body.has("rainPercent") && !target.isLayout()){   // 2.0: null for its country's
+                    Double rain = body.get("rainPercent").isJsonNull() ? null : Double.valueOf(number(body, "rainPercent") / 100.0);
+                    if(rain == null || Math.round(rain * 100) != Math.round(target.getRainChance() * 100))
+                        world.changeRainChance(target.getId(), rain);
+                }
                 if(body.has("type")){
                     Nationality country = Nationality.valueOf(string(body, "country"));
                     io.rollingstart.TrackType type = io.rollingstart.TrackType.valueOf(string(body, "type"));
@@ -445,6 +719,8 @@ public final class GameServer {
             }
             case "/setup/team":
                 requirePost(post);
+                if(present(body, "organizationId"))
+                    requireNotPlayers((long) number(body, "organizationId"));
                 Nationality teamNation = Nationality.valueOf(string(body, "nationality"));
                 TeamDetails details = body.has("organizationId") && !body.get("organizationId").isJsonNull()
                     ? TeamDetails.existing(string(body, "name"), teamNation, body.get("organizationId").getAsLong())
@@ -459,6 +735,7 @@ public final class GameServer {
                 return universe();
             case "/setup/copy-team": {   // 1.3: the same team in other series, under the same organization
                 requirePost(post);
+                requireNotPlayers(game.requireWorld().team((long) number(body, "teamId")).getOrganizationId());
                 List<Long> seriesIds = new ArrayList<>();
                 body.getAsJsonArray("seriesIds").forEach(e -> seriesIds.add(e.getAsLong()));
                 new io.rollingstart.engine.TeamGenerator(game.dice()).copyStartingTeam(game.requireWorld(), (long) number(body, "teamId"), seriesIds);
@@ -492,6 +769,8 @@ public final class GameServer {
                 return universe();
             case "/setup/generate-drivers":
                 requirePost(post);
+                if(game.requireWorld().player().isPresent() && game.requireWorld().playerOrganization().isEmpty())
+                    throw new IllegalStateException("Found your organization first");
                 new io.rollingstart.engine.StartingField(game.dice(), game.names()).generateAndSign(game.requireWorld());
                 game.autosave();
                 return universe();
@@ -505,6 +784,8 @@ public final class GameServer {
                 setupWorld.setCalendars(calendars(body), raceLengths(body), weekends(body), guestRaces(body));
                 setupWorld.setRaceNames(raceNames(body));
                 new io.rollingstart.engine.CarNumberEngine(game.dice()).assign(setupWorld);
+                new io.rollingstart.engine.PowertrainEngine(game.dice()).fillGaps(setupWorld);   // a series whose cars changed since the drivers arrived
+                new io.rollingstart.engine.EngineerEngine(game.dice(), game.names()).fillGaps(setupWorld);
                 setupWorld.startSeason();
                 game.autosave();
                 return state();
@@ -534,6 +815,55 @@ public final class GameServer {
         }
     }
 
+    // pitStops: whether a series' races have tyres and pit stops (2.0); missing for no
+    private static boolean pitStops(JsonObject body){
+        return body.has("pitStops") && body.get("pitStops").getAsBoolean();
+    }
+    // safetyCars: safety cars and red flags (2.0); missing for yes
+    private static boolean safetyCars(JsonObject body){
+        return !body.has("safetyCars") || body.get("safetyCars").getAsBoolean();
+    }
+    // Who makes a series' tyres: tyreSupplier names one already in the game; newTyres asks for a new
+    // one with that many dry tyres (0: the game picks how many); missing for the game's choice,
+    // or to keep the one the series has
+    private static boolean pickedTyres(JsonObject body){
+        return present(body, "tyreSupplier") || present(body, "newTyres");
+    }
+    private static boolean present(JsonObject body, String key){
+        return body.has(key) && !body.get(key).isJsonNull();
+    }
+    private static void requireTyreChoice(World world, JsonObject body, io.rollingstart.TyreSupply now){
+        if(!body.has("pitStops") || !pitStops(body))
+            return;
+        if(present(body, "tyreSupplier"))
+            now = io.rollingstart.engine.TyreEngine.requireSupplier(world, string(body, "tyreSupplier"));
+        else if(present(body, "newTyres") && (number(body, "newTyres") < 0 || number(body, "newTyres") > io.rollingstart.TyreSupply.MAX_SLICKS))
+            throw new IllegalArgumentException("A tyre supplier has 1 to " + io.rollingstart.TyreSupply.MAX_SLICKS + " dry tyres");
+        boolean isNew = !present(body, "tyreSupplier") && present(body, "newTyres");
+        if(twoTypes(body) && (isNew ? number(body, "newTyres") == 1 : now != null && !now.hasTwoKinds()))
+            throw new IllegalArgumentException("A supplier with one dry tyre has nothing to switch to, so cars can't have to use two types");
+    }
+    private void chooseTyres(World world, long seriesId, JsonObject body){
+        if(present(body, "tyreSupplier"))
+            tyres().supplyFrom(world, seriesId, string(body, "tyreSupplier"), twoTypes(body));
+        else if(present(body, "newTyres"))
+            tyres().supplyNew(world, seriesId, (int) number(body, "newTyres"), twoTypes(body));
+        else
+            tyres().supply(world, seriesId, twoTypes(body));
+    }
+    // twoTyreTypes: whether every car has to use two kinds of dry tyre; missing for no
+    private static boolean twoTypes(JsonObject body){
+        return present(body, "twoTyreTypes") && body.get("twoTyreTypes").getAsBoolean();
+    }
+    private io.rollingstart.engine.TyreEngine tyres(){
+        return new io.rollingstart.engine.TyreEngine(game.dice(), game.names());
+    }
+
+    // electric: whether a series races electric powertrains (2.0); missing for no
+    private static boolean electric(JsonObject body){
+        return body.has("electric") && body.get("electric").getAsBoolean();
+    }
+
     // specPercent: a spec series' team share in percent (0 to 100); missing or null for an ordinary series
     private static Double specShare(JsonObject body){
         if(!body.has("specPercent") || body.get("specPercent").isJsonNull())
@@ -544,6 +874,78 @@ public final class GameServer {
     // lengthKind LAPS, DISTANCE, MILES or TIME; lengthValue in laps, metres (both distances) or minutes
     private static io.rollingstart.RaceLength raceLength(JsonObject body){
         return new io.rollingstart.RaceLength(io.rollingstart.RaceLength.Kind.valueOf(string(body, "lengthKind")), (int) Math.round(number(body, "lengthValue")));
+    }
+
+    // {teams: {teamId: {AREA: dollars}}, powertrains: {seriesId: {supplierId: null to build, amount}}}
+    // next: HEIR, NEW or nobody
+    private void retire(JsonObject body){
+        io.rollingstart.engine.Succession succession = new io.rollingstart.engine.Succession(game.dice(), game.names());
+        World world = game.requireWorld();
+        if(!present(body, "next")){
+            succession.stop(world);
+            return;
+        }
+        String name = string(body, "name");
+        int age = (int) number(body, "age");
+        io.rollingstart.Gender gender = io.rollingstart.Gender.valueOf(string(body, "gender"));
+        io.rollingstart.ManagementStyle style = io.rollingstart.ManagementStyle.valueOf(string(body, "style"));
+        if(string(body, "next").equals("HEIR"))
+            succession.toHeir(world, name, age, gender, style);
+        else
+            succession.toNewOwner(world, name, age, OwnerViews.nationality(string(body, "nationality")), gender, style);
+    }
+    private static io.rollingstart.Proposal.Idea idea(JsonObject body){
+        return new io.rollingstart.Proposal.Idea(io.rollingstart.Proposal.Kind.valueOf(string(body, "kind")), present(body, "trackId") ? (Long) body.get("trackId").getAsLong() : null,
+            present(body, "otherId") ? (Long) body.get("otherId").getAsLong() : null, present(body, "supplier") ? body.get("supplier").getAsString() : null);
+    }
+    private static io.rollingstart.engine.DevelopmentEngine.Plan spendingPlan(JsonObject body){
+        Map<Long, Map<io.rollingstart.DevelopmentArea, Long>> teams = new java.util.LinkedHashMap<>();
+        Map<Long, io.rollingstart.engine.DevelopmentEngine.Choice> powertrains = new java.util.LinkedHashMap<>();
+        if(present(body, "teams"))
+            body.getAsJsonObject("teams").entrySet().forEach(t -> {
+                Map<io.rollingstart.DevelopmentArea, Long> amounts = new java.util.LinkedHashMap<>();
+                t.getValue().getAsJsonObject().entrySet().forEach(a -> amounts.put(io.rollingstart.DevelopmentArea.valueOf(a.getKey()), a.getValue().getAsLong()));
+                teams.put(Long.valueOf(t.getKey()), amounts);
+            });
+        if(present(body, "powertrains"))
+            body.getAsJsonObject("powertrains").entrySet().forEach(s -> {
+                JsonObject choice = s.getValue().getAsJsonObject();
+                powertrains.put(Long.valueOf(s.getKey()), new io.rollingstart.engine.DevelopmentEngine.Choice(present(choice, "supplierId") ? (Long) choice.get("supplierId").getAsLong() : null, present(choice, "amount") ? choice.get("amount").getAsLong() : 0));
+            });
+        return new io.rollingstart.engine.DevelopmentEngine.Plan(teams, powertrains);
+    }
+
+    private void requireRuns(io.rollingstart.StaffArea area){
+        if(!game.requireWorld().playerRuns(area, ownOrganization()))
+            throw new IllegalStateException("Your staff decide this; take it over first");
+    }
+    private void requireOwnTeam(long teamId){
+        if(game.requireWorld().team(teamId).getOrganizationId() != ownOrganization())
+            throw new IllegalArgumentException("That isn't your team");
+    }
+    private static List<Long> driverIds(JsonObject body){
+        List<Long> ids = new ArrayList<>();
+        body.getAsJsonArray("drivers").forEach(d -> ids.add(d.getAsLong()));
+        return ids;
+    }
+
+    private long ownOrganization(){
+        return game.requireWorld().playerOrganization().orElseThrow(() -> new IllegalStateException("You don't own an organization")).getId();
+    }
+
+    // 2.0: an owner has no commissioner powers once the first season starts; tracks can still be added
+    private void requireNotOrganizationMode(String path){
+        if(game.world().filter(w -> w.player().isPresent() && w.phase() != World.Phase.SETUP).isEmpty())
+            return;
+        boolean allowed = List.of("/universe", "/universe/track", "/universe/layout", "/universe/random-tracks", "/offseason/finish-additions").contains(path);
+        if(!allowed && (path.startsWith("/universe") || path.startsWith("/offseason") || path.startsWith("/setup") || path.equals("/owner/edit")))
+            throw new IllegalStateException("Owners can't do that in Organization mode");
+    }
+
+    // You start with one team, for your own money
+    private void requireNotPlayers(long organizationId){
+        if(game.requireWorld().isPlayers(organizationId))
+            throw new IllegalStateException("Your organization starts with one team");
     }
 
     private void requireStructureOpen(){
@@ -577,6 +979,7 @@ public final class GameServer {
         state.put("nextWeek", current.isPresent() && world.completedRounds() < current.get().roundCount() ? current.get().weekOf(world.completedRounds() + 1) : null);
         state.put("weekCount", current.map(c -> c.weekOf(c.roundCount())).orElse(0));
         state.put("offseasonStep", world.offseasonStep());
+        state.put("player", PlayerViews.summary(world));   // 2.0; null for a commissioner
         List<Map<String, Object>> series = new ArrayList<>();
         for(Series s : world.allSeries()){
             Map<String, Object> row = new LinkedHashMap<>();
@@ -728,6 +1131,7 @@ public final class GameServer {
                 if(lineup.get().getSeats().get(i).isPresent() && cars.get(i).isPresent())
                     numbers.put(lineup.get().getSeats().get(i).getAsLong(), cars.get(i).getAsInt());
         }
+        io.rollingstart.TyreSupply tyres = world.season(year).tyresFor(seriesId).orElse(null);
         for(RaceEntry entry : result.carLeads()){   // one row per car; a shared car lists its crew
             Driver driver = world.driver(entry.driverId());
             Map<String, Object> row = new LinkedHashMap<>();
@@ -752,10 +1156,13 @@ public final class GameServer {
                 row.put("crew", crew.stream().map(e -> BrowseViews.driverLink(world, e.driverId())).toList());
             row.put("pole", entry.pole());
             row.put("fastestLap", entry.fastestLap());
+            row.put("stints", EngineerViews.stints(entry, tyres));   // 2.0; null without pit stops
+            row.put("engineer", EngineerViews.inRace(world, result, entry).map(EngineerViews::link).orElse(null));
             entries.add(row);
         }
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("series", world.series(seriesId).getName(year));
+        view.put("raceId", result.getId());
         view.put("round", round);
         view.put("track", track.getName(year));
         view.put("trackId", track.getId());
@@ -763,8 +1170,10 @@ public final class GameServer {
         view.put("trackType", track.getTrackType(year).name());
         view.put("country", track.getCountry(year).name());
         view.put("laps", result.getTotalLaps());
+        view.put("tyreSupplier", tyres == null ? null : tyres.supplier());
         view.put("entries", entries);
         view.put("summary", summary(world, result));
+        view.put("conditions", ConditionViews.view(world, result));   // 2.0
         List<Series> group = world.classGroup(seriesId);
         if(group.size() > 1){
             // Every class's cars in one order: class by class (fastest first), each in its own order
@@ -1080,6 +1489,12 @@ public final class GameServer {
             row.put("stages", s.getStages());
             row.put("driversPerCar", s.getDriversPerCar());
             row.put("specPercent", s.getSpecShare().map(share -> (int) Math.round(share * 100)).orElse(null));   // null: not a spec series
+            row.put("electric", s.isElectric());
+            row.put("pitStops", s.getTyres().isPresent());
+            row.put("safetyCars", s.hasSafetyCars());
+            row.put("tyreSupplier", s.getTyres().map(io.rollingstart.TyreSupply::supplier).orElse(null));
+            row.put("twoTyreTypes", s.getTyres().filter(io.rollingstart.TyreSupply::twoTypes).isPresent());
+            row.put("dryTyres", s.getTyres().map(io.rollingstart.TyreSupply::slicks).orElse(null));
             row.put("playoffs", s.getPlayoffs().orElse(null));
             row.put("hostSeriesId", s.getHostSeriesId().orElse(null));
             row.put("className", s.getClassName().orElse(null));
@@ -1089,6 +1504,7 @@ public final class GameServer {
             series.add(row);
         }
         view.put("series", series);
+        view.put("tyreSuppliers", io.rollingstart.engine.TyreEngine.suppliers(world).stream().map(t -> Map.of("name", t.supplier(), "dryTyres", t.slicks())).toList());   // 2.0
         view.put("tracks", tracks());
         List<Map<String, Object>> organizations = new ArrayList<>();
         for(Organization o : world.organizations())
@@ -1126,6 +1542,7 @@ public final class GameServer {
                         "used", game.requireWorld().trackUsed(t.getId()), "earlierNames", t.getEarlierNames().stream().map(io.rollingstart.EarlierName::name).toList(),
                         "discipline", t.getDiscipline().name()));
                     row.put("mainTrackId", t.isLayout() ? main.getId() : null);
+                    row.put("rainPercent", Math.round(t.getRainChance() * 100));   // 2.0
                     row.put("layoutName", t.getLayoutName().orElse(null));
                     row.put("ownName", t.getOwnName());
                     rows.add(row);

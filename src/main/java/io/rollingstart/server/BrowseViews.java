@@ -80,6 +80,7 @@ final class BrowseViews {
         row.put("nationalityName", driver.getNationality().getDisplayName());
         row.put("gender", driver.getGender().name());
         row.put("age", driver.ageAtThisTime(driver.getStatus() == DriverStatus.RETIRED ? driver.getRetiredSeason() : currentYear(world)));
+        row.put("stars", PlayerViews.stars(world, driver));   // 2.0, Organization mode only
         row.put("number", world.personalNumber(driver.getId()).isPresent() ? world.personalNumber(driver.getId()).getAsInt() : null);
         return row;
     }
@@ -158,6 +159,10 @@ final class BrowseViews {
                 academies.add(Map.of("organization", orgLink(world, a.getOrganizationId()), "joined", a.getJoinedSeason(),
                     "left", a.hasExited() ? a.getExitSeason() + " (" + a.getExitReason().get().getDisplayName().toLowerCase(Locale.ROOT) + ")" : "—"));
         view.put("academies", academies);
+        view.put("wetRecord", ConditionViews.wetRecord(world, driverId));   // 2.0
+        view.put("engineer", driver.getStatus() == DriverStatus.RETIRED ? null : EngineerViews.ofDriver(world, driverId, year));   // 2.0
+        view.put("engineerCareer", world.engineers().formerDriver(driverId).map(EngineerViews::link).orElse(null));
+        view.put("ownerCareer", world.owners().formerDriver(driverId).map(OwnerViews::link).orElse(null));
         view.put("headToHeads", RivalryViews.headToHeads(world, driverId));
         view.put("rivals", RivalryViews.rivalsOf(world, driverId));
         return view;
@@ -204,8 +209,11 @@ final class BrowseViews {
         view.put("firstSeason", team.getFirstSeason());
         view.put("folded", team.getStatus() == TeamStatus.ACTIVE ? null : team.getFoldedSeason());
         view.put("shutDown", team.isShutDown());
-        view.put("drivers", world.raceDriversOf(teamId, year, round).stream().map(d -> driverLink(world, d)).toList());
-        view.put("reserves", world.reservesOf(teamId, year, round).stream().map(d -> driverLink(world, d)).toList());
+        view.put("powertrain", team.getStatus() == TeamStatus.ACTIVE ? PowertrainViews.of(world, team) : null);
+        view.put("spec", series.isSpec());
+        view.put("drivers", world.raceDriversOf(teamId, year, round).stream().map(d -> PlayerViews.withStars(world, d)).toList());
+        view.put("engineers", team.getStatus() == TeamStatus.ACTIVE ? EngineerViews.ofTeam(world, teamId, year) : List.of());
+        view.put("reserves", world.reservesOf(teamId, year, round).stream().map(d -> PlayerViews.withStars(world, d)).toList());
 
         List<Map<String, Object>> seasons = new ArrayList<>();
         Set<Long> everyone = new LinkedHashSet<>();
@@ -233,6 +241,7 @@ final class BrowseViews {
             row.put("points", points);
             row.put("wins", wins);
             row.put("drivers", drivers.stream().map(d -> driverLink(world, d)).toList());
+            row.put("powertrain", PowertrainViews.of(world, team, season));
             row.put("final", season.isClosed());
             seasons.add(row);
         }
@@ -255,6 +264,8 @@ final class BrowseViews {
         view.put("inactiveSince", org.isActive() ? null : org.getInactiveSeason());
         view.put("style", org.getManagementStyle().getDisplayName());
         view.put("balance", org.getBalance());
+        view.put("owner", OwnerViews.ofOrganization(world, organizationId));   // 2.0
+        view.put("owners", OwnerViews.history(world, organizationId));
         view.put("debtThreshold", org.isActive() && !world.activeTeamsOf(organizationId).isEmpty() ? world.organizationDebtThreshold(organizationId) : null);
         view.put("teams", world.teamsOf(organizationId).stream().map(t -> {
             Map<String, Object> row = new LinkedHashMap<>(teamLink(world, t.getId()));
@@ -262,17 +273,24 @@ final class BrowseViews {
             row.put("active", t.getStatus() == TeamStatus.ACTIVE);
             return row;
         }).toList());
+        view.put("powertrains", PowertrainViews.builtBy(world, organizationId));
         view.put("academy", world.academyMembers(organizationId, year).stream().map(d -> driverLink(world, d)).toList());
 
         List<Map<String, Object>> finances = new ArrayList<>();
         Long previous = null;   // the last closing balance
         Integer cappedAfter = null;
+        boolean free = false;   // whether the last season was before running costs (1.3)
         int previousYear = 0;
         for(OrganizationFinances record : world.financesOf(organizationId)){
-            if(previous != null && record.closingBalance() - record.net() < previous)
+            if(previous != null && free && record.closingBalance() - record.net() < previous)
                 cappedAfter = previousYear;   // money gone between two seasons: only the 1.3 conversion's cap does that
-            previous = record.closingBalance();
+            long fromOwner = world.owners().transferred(organizationId, record.season());   // 2.0: moved after the season settled
+            long buyouts = world.getBuyouts().stream().filter(b -> b.season() == record.season() + 1)   // 2.0: likewise, in the driver market
+                .mapToLong(b -> (world.team(b.fromTeamId()).getOrganizationId() == organizationId ? b.amount() : 0) - (world.team(b.toTeamId()).getOrganizationId() == organizationId ? b.amount() : 0)).sum();
+            long developed = world.development().spentBy(organizationId, record.season() + 1);   // 2.0: likewise, before the next season
+            previous = record.closingBalance() + fromOwner + buyouts - developed;
             previousYear = record.season();
+            free = !record.teams().isEmpty() && record.teams().stream().allMatch(t -> t.runningCosts() == 0);
             Map<String, Object> season = new LinkedHashMap<>();
             season.put("year", record.season());
             List<Map<String, Object>> lines = new ArrayList<>();
@@ -285,20 +303,29 @@ final class BrowseViews {
                 line.put("salaries", t.salaries());
                 line.put("subsidiesReceived", t.subsidiesReceived());
                 line.put("runningCosts", t.runningCosts());
+                line.put("powertrainCost", t.powertrainCost());
+                line.put("engineerSalaries", t.engineerSalaries());
                 line.put("income", t.income());
                 line.put("net", t.net());
                 lines.add(line);
             }
             season.put("teams", lines);
             season.put("subsidiesPaid", record.subsidiesPaid());
+            season.put("powertrains", record.powertrains().stream().map(p -> Map.of(
+                "series", world.series(world.powertrain(p.powertrainId()).getSeriesId()).getName(record.season()), "seriesPayment", p.seriesPayment(),
+                "customers", p.customers(), "sales", p.sales(), "costs", p.costs(), "net", p.net())).toList());
             season.put("net", record.net());
             season.put("closingBalance", record.closingBalance());
+            season.put("fromOwner", fromOwner);
+            season.put("buyouts", buyouts);
+            season.put("developed", developed);
             finances.add(season);
         }
-        if(previous != null && org.getBalance() < previous)
+        if(previous != null && free && org.getBalance() < previous)
             cappedAfter = previousYear;
         view.put("cappedAfter", cappedAfter);
         view.put("finances", finances);
+        view.put("paysEngineers", world.player().isPresent());
         view.put("startingBalance", startingBalance(world, organizationId));
         return view;
     }
@@ -318,6 +345,7 @@ final class BrowseViews {
             row.put("active", org.isActive());
             row.put("style", org.getManagementStyle().getDisplayName());
             row.put("balance", org.getBalance());
+            row.put("owner", OwnerViews.ofOrganization(world, org.getId()));
             row.put("teams", world.activeTeamsOf(org.getId()).size());
             rows.add(row);
         }
@@ -458,11 +486,11 @@ final class BrowseViews {
     }
 
     // The season the "current" view is about: the one in progress, else the next one
-    private static int currentYear(World world){
+    static int currentYear(World world){
         return world.phase() == World.Phase.IN_SEASON ? world.currentSeason().get().getYear() : world.upcomingYear();
     }
 
-    private static int currentRound(World world){
+    static int currentRound(World world){
         if(world.phase() != World.Phase.IN_SEASON)
             return 1;
         return Math.min(world.completedRounds() + 1, world.currentSeason().get().roundCount());

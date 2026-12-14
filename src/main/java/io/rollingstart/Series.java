@@ -36,6 +36,39 @@ public class Series {
     private int driversPerCar = 1;    // shared cars (1.1): each car's crew
     private Double specShare;         // spec series (1.3): null for none; else how much of each team's own rating still counts (0 to 1)
 
+    // 2.0: safety cars and red flags, on unless switched off
+    private boolean safetyCars = true;
+
+    void changeSafetyCars(boolean safetyCars){
+        this.safetyCars = safetyCars;
+    }
+
+    public boolean hasSafetyCars(){
+        return safetyCars;
+    }
+
+    // 2.0: races with pit stops have tyres; null for none
+    private TyreSupply tyres;
+
+    void changeTyres(TyreSupply tyres){
+        this.tyres = tyres;
+    }
+
+    public java.util.Optional<TyreSupply> getTyres(){
+        return java.util.Optional.ofNullable(tyres);
+    }
+
+    // 2.0: electric powertrains, or not (as in saves from before 2.0)
+    private boolean electric;
+
+    void changeElectric(boolean electric){
+        this.electric = electric;
+    }
+
+    public boolean isElectric(){
+        return electric;
+    }
+
     // A spec series: every team races the same car, so only specShare of each team's distance
     // from the common car counts (team operations), and no car has track specialties
     void changeSpec(Double share){

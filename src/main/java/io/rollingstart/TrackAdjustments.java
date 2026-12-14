@@ -3,7 +3,27 @@ package io.rollingstart;
 import java.util.EnumMap;
 
 public class TrackAdjustments {
+    static final double LIMIT = 0.3;   // the most any adjustment can be, either way
+
     private final EnumMap<TrackType, Double> adjustments;
+
+    private TrackAdjustments(EnumMap<TrackType, Double> adjustments){
+        this.adjustments = adjustments;
+    }
+
+    // 2.0: a car's track strengths, to the hundredth (drivers' are to the tenth). The road
+    // adjustment makes the three add up to 0.
+    public static TrackAdjustments ofCar(double oval, double street){
+        double o = Math.round(oval * 100.0) / 100.0, s = Math.round(street * 100.0) / 100.0;
+        double r = Math.round(-(o + s) * 100.0) / 100.0;
+        if(!(Math.abs(o) <= LIMIT && Math.abs(s) <= LIMIT && Math.abs(r) <= LIMIT))
+            throw new IllegalArgumentException("Track strengths must be within 0.3 of zero");
+        EnumMap<TrackType, Double> adjustments = new EnumMap<>(TrackType.class);
+        adjustments.put(TrackType.OVAL, o + 0.0);   // + 0.0 turns -0.0 into 0.0, so equal strengths are equal
+        adjustments.put(TrackType.STREET, s + 0.0);
+        adjustments.put(TrackType.ROAD, r + 0.0);
+        return new TrackAdjustments(adjustments);
+    }
 
     public TrackAdjustments(double ovalAdjustment, double streetAdjustment) {
         EnumMap<TrackType, Double> adjustments = new EnumMap<>(TrackType.class);

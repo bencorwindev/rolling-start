@@ -51,6 +51,13 @@ public class Organization {
         lastStyleChangeSeason = season;
     }
 
+    // A new owner brings their own style (2.0)
+    void takeStyle(ManagementStyle style, int season){
+        requireActive();
+        managementStyle = style;
+        lastStyleChangeSeason = season;
+    }
+
     // Loading a save only
     void restoreLastStyleChangeSeason(int season){
         lastStyleChangeSeason = season;

@@ -1,8 +1,8 @@
 # Rolling Start
 
-A racing universe simulator. You're the commissioner: design pyramids of racing
+A racing universe simulator. Be the commissioner: design pyramids of racing
 series, then watch drivers, teams and organizations rise and fall, season after
-season. Careers progress and fade, teams chase money and talent, academies feed
+season. Or own an organization yourself, and try to build a dynasty. Careers progress and fade, teams chase money and talent, academies feed
 young drivers upward, and the record book fills itself in.
 
 It runs on your own computer and you play it in your web browser. Nothing is sent
@@ -14,6 +14,11 @@ anywhere.
 
 - **Your universe, your rules.** Build pyramids of series with their own scoring,
   race lengths, tracks (road, street and oval) and teams, or jump in with Quick Start.
+- **Organization mode.** Found an organization and run it as its owner: sign drivers in
+  a market played in rounds, pick your academy, hire race engineers, develop your cars
+  and powertrains, and vote on your series' rules with the other owners. Leave any of it
+  to your staff. Sell up, start again, or hand over to your heirs, and be ranked by the
+  legacy you leave.
 - **Change it as you go.** Between seasons, rename series, teams and organizations
   (history keeps the old names), switch points systems, and change grid sizes, cars
   per team and race lengths. Add series, classes and tracks at any offseason.
@@ -29,6 +34,12 @@ anywhere.
 - **A real calendar.** Each series races on its own weekends through a 52-week
   year, and races like a 500-miler can be opened to guest entries from teams in
   other series, with the slowest qualifiers bumped from the grid.
+- **Rain, tyres and safety cars.** Weather changes during a race, safety cars close up
+  the field, and series can have pit stops with their own tyre suppliers. Every race has
+  a story page: key moments, laps led and a lap-by-lap position chart.
+- **Cars with parts.** Aerodynamics, chassis, reliability and a powertrain, built by the
+  organization or bought from a rival; or make it a spec series, where everyone races
+  the same car. Electric series too.
 - **Hidden ratings, real drama.** Every driver and car has ratings you never see.
   Races are decided by dice and skill, so some seasons are runaway titles and others
   go to the final round.
@@ -37,8 +48,10 @@ anywhere.
 - **A full offseason.** Finances are settled, teams are cut when money runs out,
   new teams join, academies recruit, contracts are re-signed, and a market fills
   every seat. Mid-season, struggling drivers can be dropped and replaced.
-- **Money that matters.** Organizations have management styles, budgets, prize
-  money, sponsors and debt; you can see every line of their finances.
+- **Money that matters.** A series' prestige decides how much its teams earn and spend.
+  Organizations have owners, management styles, budgets, prize money, sponsors and
+  debt; reckless owners chase wins into the red while stingy ones sit on their money.
+  You can see every line of their finances.
 - **History.** Standings, race results, driver and team pages, news, a record book,
   rivalries, teammate head-to-heads, a Hall of Fame and charts. Season previews tip the
   title contenders, tracks have their own pages and layouts, rookie classes are ranked
@@ -77,7 +90,7 @@ Download `rolling-start-<version>.jar` from this repository's **Releases** page.
 Open a terminal in the folder where you saved the jar and run:
 
 ```
-java -jar rolling-start-1.4.0.jar
+java -jar rolling-start-2.0.0.jar
 ```
 
 (Use the version number of the file you downloaded.)

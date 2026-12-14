@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 public class MidSeasonEngineTest {
     private static Rules withInjuries(InjuryRules injuries){
         Rules d = Rules.defaults();
-        return new Rules(d.race(), d.timing(), injuries, d.progression(), d.retirement(), d.generation(), d.contracts(), d.finance(), d.universe(), d.career(), d.market(), d.economy(), d.academy(), d.midSeason(), d.carNumbers(), d.hallOfFame());
+        return new Rules(d.race(), d.timing(), injuries, d.progression(), d.retirement(), d.generation(), d.contracts(), d.finance(), d.universe(), d.career(), d.market(), d.economy(), d.academy(), d.midSeason(), d.carNumbers(), d.hallOfFame()).with(d.offers().withoutStaff());
     }
     private static final Rules NO_INJURIES = withInjuries(new InjuryRules(0, 0, 0, 0));
 

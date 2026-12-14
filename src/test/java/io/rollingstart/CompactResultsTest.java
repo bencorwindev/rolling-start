@@ -48,7 +48,7 @@ public class CompactResultsTest {
         JsonObject root = root(file);
         assertEquals(WorldSave.FORMAT, root.get("format").getAsInt());
         JsonArray entry = root.getAsJsonArray("raceResults").get(0).getAsJsonObject().getAsJsonArray("entries").get(0).getAsJsonArray();
-        assertEquals(RaceEntryRows.COLUMNS.size(), entry.size());
+        assertEquals(RaceEntryRows.COLUMNS.size() - 2, entry.size());   // no stints without pit stops, no rolls without restarts
     }
 
     @Test void aPlayedSeasonComesBackExactly() throws IOException {
@@ -77,9 +77,9 @@ public class CompactResultsTest {
 
     @Test void nullsEmptyListsAndEveryDigitSurvive(){
         WorldSave.RaceEntrySave unfinished = new WorldSave.RaceEntrySave(7, 3, 0.1 + 0.2, -1e-9, 1.7976931348623157E308, 0.0,
-            42, 123.456789012345, null, null, null, null, null, null, FinishStatus.DNS, null, 0, false, false, null, null, 0, 0);
+            42, 123.456789012345, null, null, null, null, null, null, FinishStatus.DNS, null, 0, false, false, null, null, 0, 0, null, null);
         WorldSave.RaceEntrySave finished = new WorldSave.RaceEntrySave(8, 4, 1.59, -0.1, 1.5, 0.25, 60, 179.4, 7, 85, 7.39, 272.93, 38, 3_005_210L,
-            FinishStatus.FINISHED, 1, 25, true, true, new ArrayList<>(Arrays.asList(3, null, 5)), List.of(), 10, 2);
+            FinishStatus.FINISHED, 1, 25, true, true, new ArrayList<>(Arrays.asList(3, null, 5)), List.of(), 10, 2, List.of(0, 20, 55, 23_100, 2, 18, 71, 0), List.of(44, 90));
         for(WorldSave.RaceEntrySave e : List.of(unfinished, finished)){
             String row = ROWS.toJson(e);
             assertTrue(row.startsWith("["), row);
@@ -93,5 +93,6 @@ public class CompactResultsTest {
         assertTrue(e.fastestLap());
         assertNull(e.stageRolls());
         assertEquals(0, e.car());
+        assertNull(e.stints());
     }
 }

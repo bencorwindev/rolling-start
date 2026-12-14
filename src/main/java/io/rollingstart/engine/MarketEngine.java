@@ -46,9 +46,37 @@ public final class MarketEngine {
     private final Map<String, Double> teamNoise = new HashMap<>();
     private final Map<String, Double> driverNoise = new HashMap<>();
 
+    private final Long seed;   // 2.0: fixes the random factors instead, for a market run over several rounds
+    private long untouched = -1;   // 2.0: the organization whose contracted drivers nobody may take, and which takes nobody's
+
     public MarketEngine(DiceRoller dice){
+        this(dice, null);
+    }
+    MarketEngine(DiceRoller dice, Long seed){
         this.dice = Objects.requireNonNull(dice, "Dice roller must not be null");
         this.finance = new FinanceEngine(dice);
+        this.seed = seed;
+    }
+
+    // A random factor for a team and driver: rolled, or the same every time for a seed
+    private double noise(String key, double least, double most){
+        if(seed == null)
+            return dice.between(least, most);
+        long mixed = seed;
+        for(int i = 0; i < key.length(); i++)
+            mixed = mixed * 1_000_003L + key.charAt(i);
+        return least + new java.util.SplittableRandom(mixed).nextDouble() * (most - least);
+    }
+
+    // The race market for the seats a market in rounds left open, around the player's own contracts
+    List<SeatContract> fillRest(World world, long organizationId){
+        untouched = organizationId;
+        try{
+            return raceMarket(world);
+        }
+        finally{
+            untouched = -1;
+        }
     }
 
     // ---------------------------------------------------------------- race market (step 10)
@@ -71,9 +99,9 @@ public final class MarketEngine {
     }
 
     // A candidate and the tiers they may move to (null = anywhere, for free agents)
-    private record Candidate(long driverId, Optional<SeatContract> current){}
+    record Candidate(long driverId, Optional<SeatContract> current){}
 
-    private List<Candidate> raceCandidates(World world){
+    List<Candidate> raceCandidates(World world){
         int year = world.upcomingYear();
         List<Candidate> candidates = new ArrayList<>();
         for(Driver driver : world.drivers()){
@@ -87,7 +115,13 @@ public final class MarketEngine {
     }
 
     // Whether a candidate may sign with a team at all (eligibility and move rules)
-    private boolean mayJoin(World world, Candidate candidate, Team team){
+    boolean mayJoin(World world, Candidate candidate, Team team){
+        if(untouched >= 0 && candidate.current().isPresent()
+                && (team.getOrganizationId() == untouched || world.team(candidate.current().get().getTeamId()).getOrganizationId() == untouched))
+            return false;
+        if(seed != null && candidate.current().isPresent() && world.contractsOfDriver(candidate.driverId()).stream()
+                .anyMatch(c -> c.getEndReason().filter(r -> r == ContractEndReason.PROMOTED).isPresent() && c.getTerminatedSeason() == world.upcomingYear() && c.getTerminatedLastRound() == 0))
+            return false;   // in a market in rounds, a driver bought out of one contract isn't bought out of the next as well
         if(world.isBarred(candidate.driverId(), team.getSeriesId()) || !injuryAllows(world, candidate.driverId(), team))
             return false;
         if(!world.mayRaceIn(candidate.driverId(), team.getSeriesId()))
@@ -163,18 +197,12 @@ public final class MarketEngine {
         for(Team team : teams){
             seats.put(team.getId(), world.openRaceSeats(team.getId()));
             List<Candidate> eligible = pool.stream().filter(c -> mayJoin(world, c, team)).toList();
-            // 1.3.1: each driver's value worked out once, not at every comparison; the noise is still
-            // drawn inside the comparison, so the dice are rolled in the same order as before
-            Map<Long, Double> base = new HashMap<>();
-            for(Candidate c : eligible)
-                base.put(c.driverId(), baseTeamValue(world, team, c.driverId()));
-            preferences.put(team.getId(), eligible.stream()
-                .sorted(Comparator.comparingDouble((Candidate c) -> -base.get(c.driverId()) * teamNoise(world, team, c.driverId())).thenComparingLong(Candidate::driverId))
-                .map(Candidate::driverId).toList());
+            preferences.put(team.getId(), ranked(world, team, eligible));
         }
         Map<Long, Long> heldBy = new HashMap<>();          // driver -> team
         Map<Long, Double> heldValue = new HashMap<>();     // driver -> value of the held offer
         Map<Long, Long> heldSalary = new HashMap<>();      // driver -> salary offered
+        Map<Long, Long> heldCost = new HashMap<>();        // and with the buyout
         Map<Long, Integer> next = new HashMap<>();
         Map<Long, Long> limits = new HashMap<>();
         for(Team team : teams)
@@ -188,9 +216,12 @@ public final class MarketEngine {
                 while(heldCount(heldBy, teamId) < seats.get(teamId) && next.getOrDefault(teamId, 0) < list.size()){
                     long driverId = list.get(next.merge(teamId, 1, Integer::sum) - 1);
                     progress = true;
-                    long salary = offer(world, team, driverId, list, limits, heldBy, heldSalary, teams);
-                    double value = seatValue(world, driverId, team, salary);
                     Candidate candidate = byDriver.get(driverId);
+                    long buyout = candidate.current().map(c -> world.buyout(c, team.getOrganizationId())).orElse(0L);   // 2.0
+                    long salary = offer(world, team, driverId, list, limits, heldBy, heldCost, teams, buyout);
+                    if(salary < 0)
+                        continue;   // can't afford the buyout
+                    double value = seatValue(world, driverId, team, salary);
                     if(candidate.current().isPresent()){
                         SeatContract current = candidate.current().get();
                         Team currentTeam = world.team(current.getTeamId());
@@ -203,6 +234,7 @@ public final class MarketEngine {
                     heldBy.put(driverId, teamId);
                     heldValue.put(driverId, value);
                     heldSalary.put(driverId, salary);
+                    heldCost.put(driverId, salary + buyout);
                 }
             }
         }
@@ -215,6 +247,18 @@ public final class MarketEngine {
 
     private final Map<Long, Long> offers = new HashMap<>();
 
+    // The candidates a team would like, best first
+    List<Long> ranked(World world, Team team, List<Candidate> eligible){
+        // 1.3.1: each driver's value worked out once, not at every comparison; the noise is still
+        // drawn inside the comparison, so the dice are rolled in the same order as before
+        Map<Long, Double> base = new HashMap<>();
+        for(Candidate c : eligible)
+            base.put(c.driverId(), baseTeamValue(world, team, c.driverId()));
+        return eligible.stream()
+            .sorted(Comparator.comparingDouble((Candidate c) -> -base.get(c.driverId()) * teamNoise(world, team, c.driverId())).thenComparingLong(Candidate::driverId))
+            .map(Candidate::driverId).toList();
+    }
+
     private static int heldCount(Map<Long, Long> heldBy, long teamId){
         int count = 0;
         for(long team : heldBy.values())
@@ -225,13 +269,14 @@ public final class MarketEngine {
 
     // The driver's ask if the organization's remaining spending allows it, keeping the
     // minimum for its other open seats; never below the minimum. A priority target
-    // gets the full ask from a style allowed to exceed its limit.
+    // gets the full ask from a style allowed to exceed its limit. 2.0: -1 when a buyout
+    // comes with it and the organization can't afford both.
     private long offer(World world, Team team, long driverId, List<Long> preferences, Map<Long, Long> limits,
-                       Map<Long, Long> heldBy, Map<Long, Long> heldSalary, List<Team> teams){
-        long ask = FinanceEngine.salaryAsk(world, driverId, team.getId());
+                       Map<Long, Long> heldBy, Map<Long, Long> heldCost, List<Team> teams, long buyout){
+        long ask = FinanceEngine.bid(world, driverId, team.getId());
         long minimum = world.minimumSalary(team.getId());
         Organization organization = world.organization(team.getOrganizationId());
-        if(organization.getManagementStyle().canExceedForPriority() && isPriorityTarget(world, team, driverId, preferences))
+        if(buyout == 0 && organization.getManagementStyle().canExceedForPriority() && isPriorityTarget(world, team, driverId, preferences))
             return Math.max(minimum, ask);
         long orgId = organization.getId();
         long held = 0;
@@ -242,10 +287,12 @@ public final class MarketEngine {
                 openSeats += world.openRaceSeats(t.getId());
         for(Map.Entry<Long, Long> hold : heldBy.entrySet())
             if(world.team(hold.getValue()).getOrganizationId() == orgId && hold.getKey() != driverId){
-                held += heldSalary.get(hold.getKey());
+                held += heldCost.get(hold.getKey());
                 heldSeats++;
             }
-        long available = limits.get(orgId) - held - (long) Math.max(0, openSeats - heldSeats - 1) * minimum;
+        long available = limits.get(orgId) - held - (long) Math.max(0, openSeats - heldSeats - 1) * minimum - buyout;
+        if(buyout > 0 && available < minimum)
+            return -1;
         return Math.max(minimum, Math.min(ask, available));
     }
 
@@ -261,16 +308,26 @@ public final class MarketEngine {
     }
 
     private SeatContract signRace(World world, long driverId, long teamId){
+        return sign(world, driverId, teamId, offers.get(driverId), 0);
+    }
+
+    // seasons: 0 lets the team's staff choose
+    SeatContract sign(World world, long driverId, long teamId, long salary, int length){
         Team team = world.team(teamId);
         int year = world.upcomingYear();
-        world.raceContractOf(driverId, year, 1).ifPresent(current -> world.terminateContract(current.getId(), ContractEndReason.PROMOTED));
-        long salary = offers.get(driverId);
+        world.raceContractOf(driverId, year, 1).ifPresent(current -> world.buyOut(current.getId(), teamId));
         long ask = FinanceEngine.salaryAsk(world, driverId, teamId);
-        int seasons = ContractEngine.raceLength(world, world.driver(driverId), year, dice);
+        int seasons = length > 0 ? length : firstDeal(world, team, year).orElseGet(() -> ContractEngine.raceLength(world, world.driver(driverId), year, dice));
         boolean clause = dice.chance(ContractEngine.releaseClauseChance(world, world.driver(driverId), team));
         boolean payDriver = finance.rollPayDriver(world, teamId);
         Optional<SeatContract.Subsidy> subsidy = subsidy(world, driverId, team, salary, ask, seasons);
         return world.addSeatContract(driverId, teamId, ContractType.RACE, year + seasons - 1, salaries(salary, subsidy, seasons), payDriver, clause, subsidy);
+    }
+
+    // 2.0: a team the player founds signs its first drivers for one season and two in turn, so
+    // their contracts don't all end together and the first offers come in its first season
+    private static Optional<Integer> firstDeal(World world, Team team, int year){
+        return world.isPlayers(team.getOrganizationId()) && team.getFirstSeason() == year ? Optional.of(world.raceDriversOf(team.getId(), year, 1).size() % 2 + 1) : Optional.empty();
     }
 
     // The driver's pay each season: the team's offer, plus any academy subsidy on top
@@ -362,12 +419,12 @@ public final class MarketEngine {
             if(FinanceEngine.spendingLimit(world, team.getOrganizationId()) < minimum)
                 continue;
             seats.put(team.getId(), maxReserves - world.reservesOf(team.getId(), year, 1).size());
-            List<Long> ownDrivers = world.raceDriversOf(team.getId(), year, 1);
-            List<Driver> candidates = world.drivers().stream()
-                .filter(d -> d.getStatus() != DriverStatus.RETIRED && !ownDrivers.contains(d.getId()) && world.reserveContractOf(d.getId(), year, 1).isEmpty()
-                    && world.otherDiscipline(d.getId(), team.getSeriesId()).isEmpty()   // 1.3
-                    && world.raceContractOf(d.getId(), year, 1).map(c -> world.reserveAllowed(team.getId(), c.getTeamId())).orElse(true))
-                .toList();
+            List<Driver> candidates = reserveCandidates(world, team);
+            if(world.playerRuns(io.rollingstart.StaffArea.MARKET, team.getOrganizationId())){   // 2.0: only whom they name, in their order
+                List<Long> named = world.requirePlayer().getReserveTargets().getOrDefault(team.getId(), List.of());
+                preferences.put(team.getId(), named.stream().filter(d -> candidates.contains(world.driver(d))).toList());
+                continue;
+            }
             Map<Long, Double> values = new HashMap<>();   // 1.3.1: worked out once per driver, not per comparison
             for(Driver d : candidates)
                 values.put(d.getId(), reserveValue(world, team, d, rules));
@@ -407,6 +464,17 @@ public final class MarketEngine {
             signed.add(world.addSeatContract(hold.getKey(), team.getId(), ContractType.RESERVE, year + seasons - 1, salaries, false, false, Optional.empty()));
         }
         return List.copyOf(signed);
+    }
+
+    // Who a team could take as a reserve next season
+    public static List<Driver> reserveCandidates(World world, Team team){
+        int year = world.upcomingYear();
+        List<Long> ownDrivers = world.raceDriversOf(team.getId(), year, 1);
+        return world.drivers().stream()
+            .filter(d -> d.getStatus() != DriverStatus.RETIRED && !ownDrivers.contains(d.getId()) && world.reserveContractOf(d.getId(), year, 1).isEmpty()
+                && world.otherDiscipline(d.getId(), team.getSeriesId()).isEmpty()   // 1.3
+                && world.raceContractOf(d.getId(), year, 1).map(c -> world.reserveAllowed(team.getId(), c.getTeamId())).orElse(true))
+            .toList();
     }
 
     private static double reserveValue(World world, Team team, Driver driver, MarketRules rules){
@@ -452,7 +520,7 @@ public final class MarketEngine {
         List<TrackType> calendar = calendarTypes(world, team.getSeriesId());
         double value = driver.getRating() + (calendar.isEmpty() ? 0 : driver.getTrackAdjustments().calendarWeightedAdjustment(calendar));
         Optional<TrackType> driverBest = bestType(driver.getTrackAdjustments());
-        if(driverBest.isPresent() && driverBest.equals(bestType(team.getTrackAdjustments())))
+        if(driverBest.isPresent() && driverBest.equals(carBestType(team.getTrackAdjustments())))
             value += rules.carFitBonus();
         value += rules.potentialWeight() * world.getRules().progression().potential(driver.ageAtThisTime(world.signingYear()), driver.isProdigy());
         if(world.academyOf(driverId, world.signingYear()).filter(a -> a.getOrganizationId() == team.getOrganizationId()).isPresent())
@@ -471,7 +539,7 @@ public final class MarketEngine {
     // The team's noise on its view of the driver, rolled the first time it's needed
     private double teamNoise(World world, Team team, long driverId){
         MarketRules rules = world.getRules().market();
-        return teamNoise.computeIfAbsent(team.getId() + ":" + driverId, k -> dice.between(rules.teamValuationMin(), rules.teamValuationMax()));
+        return teamNoise.computeIfAbsent(team.getId() + ":" + driverId, k -> noise("team" + k, rules.teamValuationMin(), rules.teamValuationMax()));
     }
 
     // How fast a team's car is on its series' upcoming calendar: a spec series' car is the common car plus the team's share
@@ -485,6 +553,11 @@ public final class MarketEngine {
 
     // How much a driver wants a seat at a given salary
     public double seatValue(World world, long driverId, Team team, long salary){
+        return seatValue(world, driverId, team, salary, world.getRules().transfers().payCap());   // 2.0: more than the ask counts
+    }
+
+    // payCap: how far above the ask more pay still counts
+    double seatValue(World world, long driverId, Team team, long salary, double payCap){
         MarketRules rules = world.getRules().market();
         Driver driver = world.driver(driverId);
         Series series = world.series(team.getSeriesId());
@@ -500,9 +573,16 @@ public final class MarketEngine {
         if(isPathwaySeat(world, driverId, team))
             value += rules.pathwayBonus();   // the next step up their own ladder
         String key = team.getId() + ":" + driverId;
-        value *= driverNoise.computeIfAbsent(key, k -> dice.between(rules.driverValuationMin(), rules.driverValuationMax()));
+        value *= driverNoise.computeIfAbsent(key, k -> noise("driver" + k, rules.driverValuationMin(), rules.driverValuationMax()));
         long ask = FinanceEngine.salaryAsk(world, driverId, team.getId());
-        return value + rules.salaryWeight() * Math.min(1.0, ask == 0 ? 1.0 : (double) salary / ask);
+        double pay = ask == 0 ? 1.0 : (double) salary / ask;
+        return value + rules.salaryWeight() * Math.min(1.0, pay) + world.getRules().transfers().overpaid() * Math.max(0, Math.min(payCap, pay) - 1);
+    }
+
+    // 2.0: the track type a car is clearly best at; strengths are to the hundredth, so a slight
+    // edge doesn't count (a tenth once rounded, as before)
+    static Optional<TrackType> carBestType(TrackAdjustments strengths){
+        return bestType(strengths).filter(type -> strengths.getAdjustment(type) >= 0.05);
     }
 
     // The single track type with the largest adjustment, if one stands out

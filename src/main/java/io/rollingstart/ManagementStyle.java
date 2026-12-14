@@ -8,22 +8,20 @@ import java.util.Set;
 // Change odds live in Rules and the management engine; this enum only defines
 // what each style is and which changes are allowed.
 public enum ManagementStyle {
-    RECKLESS("Reckless", 130, true),
-    QUESTIONABLE("Questionable", 115, true),
-    STRATEGIC("Strategic", 100, true),
-    NEUTRAL("Neutral", 100, false),
-    CAUTIOUS("Cautious", 75, true),
-    PESSIMISTIC("Pessimistic", 50, false),
-    STINGY("Stingy", 25, false),
-    EXTRA_STINGY("Extra Stingy", 0, false);
+    RECKLESS("Reckless", true),
+    QUESTIONABLE("Questionable", true),
+    STRATEGIC("Strategic", false),
+    NEUTRAL("Neutral", false),
+    CAUTIOUS("Cautious", false),
+    PESSIMISTIC("Pessimistic", false),
+    STINGY("Stingy", false),
+    EXTRA_STINGY("Extra Stingy", false);
 
     private final String displayName;
-    private final int spendingCap;
     private final boolean canExceedForPriority;
 
-    ManagementStyle(String displayName, int spendingCap, boolean canExceedForPriority){
+    ManagementStyle(String displayName, boolean canExceedForPriority){
         this.displayName = displayName;
-        this.spendingCap = spendingCap;
         this.canExceedForPriority = canExceedForPriority;
     }
 
@@ -51,10 +49,7 @@ public enum ManagementStyle {
     public String getDisplayName(){
         return displayName;
     }
-    // Percentage of the usable budget this style will spend
-    public int getSpendingCap(){
-        return spendingCap;
-    }
+    // Pays its top target in full, whatever its limit (how much each style spends is in FinanceRules)
     public boolean canExceedForPriority(){
         return canExceedForPriority;
     }

@@ -51,6 +51,8 @@ public final class MidSeasonMarket {
             io.rollingstart.Season season = world.currentSeason().get();
             if(season.trackFor(team.getSeriesId(), round).isEmpty())
                 continue;   // only before the team's own races
+            if(world.playerRuns(io.rollingstart.StaffArea.DROPS, team.getOrganizationId()))
+                continue;   // 2.0: the owner's decision
             List<SeatContract> atRisk = world.contractsOfTeam(team.getId()).stream()
                 .filter(c -> c.isActiveIn(year, round) && world.atRiskOfDrop(c.getId())).toList();
             if(atRisk.isEmpty())
@@ -70,6 +72,28 @@ public final class MidSeasonMarket {
     private static boolean hasPipeline(World world, Team team){
         return world.replacementCandidates(team.getId())
             .filter(r -> r.source() == Replacements.Source.RESERVE || r.source() == Replacements.Source.ACADEMY).isPresent();
+    }
+
+    // 2.0: the owner drops a driver and picks who takes the seat, from whoever the rules let them
+    // sign first (World.replacementCandidates); null leaves it to their staff
+    public List<SeatContract> drop(World world, long contractId, Long replacement){
+        SeatContract contract = world.seatContract(contractId);
+        long teamId = contract.getTeamId();
+        if(!world.playerRuns(io.rollingstart.StaffArea.DROPS, world.team(teamId).getOrganizationId()))
+            throw new IllegalStateException("Your staff decide this; take it over first");
+        if(replacement != null && world.replacementCandidates(teamId).filter(r -> r.drivers().contains(replacement)).isEmpty())
+            throw new IllegalArgumentException(world.driver(replacement).getName() + " can't take that seat");
+        world.terminateContract(contractId, ContractEndReason.DROPPED);
+        List<SeatContract> signed = new ArrayList<>();
+        if(replacement != null){
+            int year = world.currentSeason().get().getYear();
+            Optional<Long> oldTeam = world.raceContractOf(replacement, year, world.completedRounds() + 1).map(SeatContract::getTeamId);
+            signed.add(sign(world, replacement, world.team(teamId), year));
+            if(oldTeam.isPresent())
+                signed.addAll(fillSeats(world, oldTeam.get()));
+        }
+        signed.addAll(fillSeats(world, teamId));
+        return List.copyOf(signed);
     }
 
     // Fills the team's open seats, then the seats left by anyone promoted into them
@@ -105,8 +129,9 @@ public final class MidSeasonMarket {
         Driver driver = world.driver(driverId);
         long ask = FinanceEngine.salaryAsk(world, driverId, team.getId());
         long minimum = world.minimumSalary(team.getId());
-        long salary = Math.max(minimum, Math.min(ask, FinanceEngine.spendingLimit(world, team.getOrganizationId())));
-        int seasons = ContractEngine.raceLength(world, driver, year, dice);
+        long salary = Math.max(minimum, Math.min(FinanceEngine.bid(world, driverId, team.getId()), FinanceEngine.spendingLimit(world, team.getOrganizationId())));
+        int seasons = world.signedAhead(driverId, year) || world.openSeatsNextSeason(team.getId()) <= 0 ? 1
+            : ContractEngine.raceLength(world, driver, year, dice);   // 2.0: only to the end of the season when they, or the seat, are already spoken for
         boolean clause = dice.chance(ContractEngine.releaseClauseChance(world, driver, team));
         boolean payDriver = finance.rollPayDriver(world, team.getId());
         Optional<SeatContract.Subsidy> subsidy = MarketEngine.subsidy(world, driverId, team, salary, ask, seasons);

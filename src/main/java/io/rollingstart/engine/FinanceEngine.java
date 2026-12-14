@@ -54,7 +54,7 @@ public final class FinanceEngine {
             if(!organization.isActive() || organization.getBalance() >= -world.organizationDebtThreshold(organization.getId()))
                 continue;
             boolean alreadyCut = world.cutThisOffseason(organization.getId());
-            if(alreadyCut)
+            if(alreadyCut || world.isPlayers(organization.getId()))   // 2.0: the player decides
                 continue;
             Map<Long, Long> nets = new HashMap<>();
             world.financesFor(organization.getId(), closed).ifPresent(f -> f.teams().forEach(t -> nets.put(t.teamId(), t.net())));
@@ -68,13 +68,20 @@ public final class FinanceEngine {
         return List.copyOf(cut);
     }
 
+    // Organization mode (2.0): the player's organization is below its debt threshold, so they
+    // have to put in money or cut a team before the offseason goes on
+    public static boolean playerMustAct(World world){
+        return world.offseasonStep() == 4 && !world.newTeamsPlanned() && world.playerOrganization()
+            .filter(o -> o.getBalance() < -world.organizationDebtThreshold(o.getId()) && !world.cutThisOffseason(o.getId())).isPresent();
+    }
+
     // Step 4, after cuts: each organization may change style by one step (new ones keep their rolled style)
     public void managementChanges(World world){
         requireStep(world, 4);
         int closed = world.currentSeason().get().getYear();
         FinanceRules rules = world.getRules().finance();
         for(Organization organization : List.copyOf(world.organizations())){
-            if(!organization.isActive() || organization.getLastStyleChangeSeason() == closed + 1 || organization.getFoundedSeason() > closed)
+            if(!organization.isActive() || organization.getLastStyleChangeSeason() == closed + 1 || organization.getFoundedSeason() > closed || world.isPlayers(organization.getId()))
                 continue;
             boolean afterCut = world.cutThisOffseason(organization.getId());
             boolean oneTeamLeft = world.activeTeamsOf(organization.getId()).size() == 1;
@@ -103,17 +110,34 @@ public final class FinanceEngine {
         return Math.round(world.minimumSalary(teamId) * multiplier);
     }
 
-    // How much an organization may spend on new contracts: the larger of the minimum
-    // salaries for its open seats or its style's share of its usable budget
+    // 2.0: the most an organization's staff offer a driver: the ask times what its style bids
+    public static long bid(World world, long driverId, long teamId){
+        ManagementStyle style = world.organization(world.team(teamId).getOrganizationId()).getManagementStyle();
+        return Math.round(salaryAsk(world, driverId, teamId) * world.getRules().finance().bid(style));
+    }
+
+    // How much an organization may spend on new contracts: the minimum salaries for its open
+    // seats, or more when the season's salaries its style allows leave it
     public static long spendingLimit(World world, long organizationId){
-        Organization organization = world.organization(organizationId);
         long openSeatMinimums = 0;
         for(Team team : world.activeTeamsOf(organizationId)){
             int open = world.openRaceSeats(team.getId());
             openSeatMinimums += (long) Math.max(0, open) * world.minimumSalary(team.getId());
         }
-        long styleShare = Math.max(0, world.usableBudget(organizationId)) * organization.getManagementStyle().getSpendingCap() / 100;
-        return Math.max(openSeatMinimums, styleShare);
+        return Math.max(openSeatMinimums, salariesAllowed(world, organizationId) - world.committedSalaries(organizationId));
+    }
+
+    // 2.0: the salaries an organization's style allows for a season (FinanceRules)
+    public static long salariesAllowed(World world, long organizationId){
+        FinanceRules rules = world.getRules().finance();
+        Organization organization = world.organization(organizationId);
+        ManagementStyle style = organization.getManagementStyle();
+        long threshold = world.organizationDebtThreshold(organizationId);
+        long room = 0;
+        for(Team team : world.activeTeamsOf(organizationId))
+            room += world.payRoom(team.getId());
+        double wanted = room * rules.payShare(style) + Math.max(0, organization.getBalance() - rules.savingsCushion() * threshold) * rules.savingsShare(style);
+        return Math.round(Math.max(0, Math.min(wanted, organization.getBalance() + rules.debtAllowed(style) * threshold)));
     }
 
     // Rolled at signing; at most one pay driver per team

@@ -111,6 +111,14 @@ public class Driver{
         return Long.hashCode(id);
     }
 
+    // 2.0: what rain adds to or takes from the driver's rating, from -0.3 to 0.3 and mostly near 0.
+    // It's theirs from birth, so it's worked out from who they are and drivers from before 2.0 have
+    // one too. Hidden, like every rating.
+    public double getWetSkill(){
+        java.util.SplittableRandom random = new java.util.SplittableRandom((id * 31 + yearOfBirth) * 1_000_003L + name.hashCode());
+        return Math.round((random.nextDouble() + random.nextDouble() - 1) * 0.3 * 1000.0) / 1000.0;
+    }
+
     // Accessor methods below
     public String getName(){
         return name;

@@ -113,8 +113,13 @@ public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent
 
     // The status a race roll gives in a race of the given distance (DNF ranges scaled)
     public FinishStatus statusFor(int raceRoll, double distanceKm){
+        return statusFor(raceRoll, distanceKm, 1);
+    }
+
+    // 2.0: with the car's own DNF odds (1 for an average car)
+    public FinishStatus statusFor(int raceRoll, double distanceKm, double breakdownFactor){
         checkRoll(raceRoll);
-        for(RollRange range : rollsFor(distanceKm))
+        for(RollRange range : rollsFor(distanceKm, breakdownFactor))
             if(range.contains(raceRoll))
                 return range.status();
         throw new IllegalStateException("Roll " + raceRoll + " is not covered");
@@ -122,6 +127,12 @@ public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent
 
     // The race roll ranges for a race of the given distance
     public List<RollRange> rollsFor(double distanceKm){
+        return rollsFor(distanceKm, 1);
+    }
+
+    public List<RollRange> rollsFor(double distanceKm, double breakdownFactor){
+        if(!(breakdownFactor > 0))
+            throw new IllegalArgumentException("Breakdown factor must be positive");
         if(!(distanceKm > 0))
             throw new IllegalArgumentException("Distance must be positive");
         int baseDnf = 0, baseUnclassified = 0, finishing = 0;
@@ -134,9 +145,10 @@ public record RaceRules(int dieSides, int dnqMaxRoll, double gridBonusMaxPercent
             if(range.status() == FinishStatus.FINISHED)
                 finishing = width;
         }
-        if(dnfReferenceKm == 0 || baseDnf == 0)
+        if(baseDnf == 0 || (dnfReferenceKm == 0 && breakdownFactor == 1))
             return raceRolls;
-        long scaled = Math.round(baseDnf * Math.sqrt(distanceKm / dnfReferenceKm));
+        double distance = dnfReferenceKm == 0 ? 1 : Math.sqrt(distanceKm / dnfReferenceKm);
+        long scaled = Math.round(baseDnf * distance * breakdownFactor);
         int dnf = (int) Math.max(1, Math.min(scaled, Math.min(Math.max(maxDnfRolls, 1), baseDnf + finishing - 1)));
         int unclassified = (int) Math.round((double) dnf * baseUnclassified / baseDnf);
         List<RollRange> scaledRolls = new java.util.ArrayList<>();

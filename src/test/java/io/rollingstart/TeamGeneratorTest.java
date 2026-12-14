@@ -109,11 +109,11 @@ public class TeamGeneratorTest {
             assertEquals(1_000_000, owner.getBalance());   // 2 x the $500k threshold
             assertEquals(YEAR + 1, owner.getFoundedSeason());
         }
-        @Test void startingBalanceFollowsTier(){
+        @Test void startingBalanceFollowsTheSeries(){
             TestWorld w = new TestWorld();
             Series junior = w.addJunior();
-            assertEquals(2_000_000, TeamGenerator.startingBalance(w.world, w.formula.getId()));
-            assertEquals(1_000_000, TeamGenerator.startingBalance(w.world, junior.getId()));
+            assertEquals(1_000_000, TeamGenerator.startingBalance(w.world, w.formula.getId()));
+            assertEquals(350_000, TeamGenerator.startingBalance(w.world, junior.getId()));
         }
         @Test void styleBellCurveCenteredOnNeutral(){
             TeamGenerator generator = new TeamGenerator(new RandomDiceRoller(new Random(3)));

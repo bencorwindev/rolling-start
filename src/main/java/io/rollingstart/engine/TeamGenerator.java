@@ -91,6 +91,28 @@ public final class TeamGenerator {
         return List.copyOf(copies);
     }
 
+    // 2.0: a made-up team in the same way, for a computer's new team
+    public TeamDetails randomDetails(World world, NameGenerator names){
+        java.util.Set<String> used = new java.util.HashSet<>();
+        world.teams().forEach(t -> used.add(t.getName()));
+        world.organizations().forEach(o -> used.add(o.getName()));
+        return randomDetails(used, names);
+    }
+    private TeamDetails randomDetails(java.util.Set<String> used, NameGenerator names){
+        Nationality[] all = Nationality.values();
+        Nationality country = all[dice.roll(all.length) - 1];
+        String[] parts = names.name(country, false, dice).split(" ");
+        String family = parts[parts.length - 1];
+        String team = family + " Racing", organization = family + " Motorsport";
+        for(int n = 2; used.contains(team) || used.contains(organization); n++){
+            team = family + " Racing " + n;
+            organization = family + " Motorsport " + n;
+        }
+        used.add(team);
+        used.add(organization);
+        return TeamDetails.withNewOrganization(team, country, organization);
+    }
+
     // 1.3: up to the series' free places of starting teams with everything rolled: a random
     // nationality, a surname from it for "<name> Racing" and its own new "<name> Motorsport"
     // organization, never repeating a team or organization name already in the universe
@@ -105,21 +127,9 @@ public final class TeamGenerator {
         java.util.Set<String> used = new java.util.HashSet<>();
         world.teams().forEach(t -> used.add(t.getName()));
         world.organizations().forEach(o -> used.add(o.getName()));
-        Nationality[] all = Nationality.values();
         List<Team> teams = new ArrayList<>();
-        for(int i = 0; i < count; i++){
-            Nationality country = all[dice.roll(all.length) - 1];
-            String[] parts = names.name(country, false, dice).split(" ");
-            String family = parts[parts.length - 1];
-            String team = family + " Racing", organization = family + " Motorsport";
-            for(int n = 2; used.contains(team) || used.contains(organization); n++){
-                team = family + " Racing " + n;
-                organization = family + " Motorsport " + n;
-            }
-            used.add(team);
-            used.add(organization);
-            teams.add(foundStartingTeam(world, seriesId, TeamDetails.withNewOrganization(team, country, organization)));
-        }
+        for(int i = 0; i < count; i++)
+            teams.add(foundStartingTeam(world, seriesId, randomDetails(used, names)));
         return List.copyOf(teams);
     }
 
@@ -147,12 +157,15 @@ public final class TeamGenerator {
         return ManagementStyle.values()[Weighted.pick(dice, rules.styleWeights())];
     }
 
-    // A multiple of the debt threshold of a team at this series' tier
+    // A multiple of the series' size
     public static long startingBalance(World world, long seriesId){
-        Series series = world.series(seriesId);
-        int lowestTier = world.seriesIn(series.getPyramidId()).stream().mapToInt(Series::getTier).max().getAsInt();
-        long threshold = world.getRules().economy().debtThreshold(series.getTier(), lowestTier);
-        return Math.round(threshold * world.getRules().generation().startingBalanceThresholds());
+        return Math.round(world.seriesSize(seriesId) * world.getRules().generation().startingBalanceThresholds());
+    }
+
+    // 2.0: a team joining a running series outside the plan starts below its average
+    double newTeamRating(World world, long seriesId){
+        GenerationRules rules = world.getRules().generation();
+        return world.activeTeamsIn(seriesId).isEmpty() ? requiredRating(rules) : expansionRating(world, seriesId, rules);
     }
 
     private double requiredRating(GenerationRules rules){

@@ -35,7 +35,7 @@ public class GuestsTest {
         Rules d = Rules.defaults();
         MidSeasonRules m = d.midSeason();
         return new Rules(d.race(), d.timing(), new InjuryRules(0, 0, 0, 0), d.progression(), d.retirement(), d.generation(), d.contracts(), d.finance(), d.universe(),
-            d.career(), d.market(), d.economy(), d.academy(), new MidSeasonRules(0, m.noPipelineFactor(), m.dropAfterShare(), m.noDropFinalRounds(), chance, 0.5), d.carNumbers(), d.hallOfFame());
+            d.career(), d.market(), d.economy(), d.academy(), new MidSeasonRules(0, m.noPipelineFactor(), m.dropAfterShare(), m.noDropFinalRounds(), chance, 0.5), d.carNumbers(), d.hallOfFame()).with(d.offers().withoutStaff());
     }
     private static long junior(TestWorld w){
         return w.world.team(w.t(3)).getSeriesId();

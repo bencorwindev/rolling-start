@@ -33,6 +33,7 @@ public final class StartingField {
         if(world.teams().isEmpty())
             throw new IllegalStateException("Add the teams before generating drivers");
         int size = fieldSize(world);
+        new PowertrainEngine(dice).arrange(world);   // 2.0: the teams are final, and drivers weigh the cars
         RookieGenerator generator = new RookieGenerator(dice, names);
         var rules = world.getRules().generation();
         List<Driver> drivers = new ArrayList<>();
@@ -41,6 +42,8 @@ public final class StartingField {
         MarketEngine market = new MarketEngine(dice);
         List<SeatContract> race = market.raceMarket(world);
         List<SeatContract> reserves = market.reserveMarket(world);
+        new EngineerEngine(dice, names).arrange(world);   // 2.0
+        new OwnerEngine(dice, names).fillGaps(world);
         return new Result(List.copyOf(drivers), race, reserves);
     }
 

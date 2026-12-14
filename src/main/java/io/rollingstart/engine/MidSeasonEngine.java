@@ -43,12 +43,14 @@ import java.util.OptionalLong;
 public final class MidSeasonEngine {
     private final DiceRoller dice;
     private final MidSeasonMarket moves;
+    private final OfferEngine offers;
 
     public MidSeasonEngine(DiceRoller dice){
         if(dice == null)
             throw new IllegalArgumentException("Dice roller must not be null");
         this.dice = dice;
         this.moves = new MidSeasonMarket(dice);
+        this.offers = new OfferEngine(dice);
     }
 
     public void prepareRound(World world){
@@ -59,9 +61,31 @@ public final class MidSeasonEngine {
         if(round > season.roundCount())
             throw new IllegalStateException("Every round of " + season.getYear() + " has run; close the season first");
         moves.dropsAndReplacements(world);
+        offers.keepBestDrivers(world);   // 2.0
         rollInjuries(world, season, round);
         setLineups(world, season, round);
         rollGuests(world, season, round);
+    }
+
+    // 2.0: drivers the owner leaves out of their next race, when somebody can stand in
+    private void rest(World world, Season season, List<Team> racing, int year, int round){
+        if(world.player().isEmpty())
+            return;
+        for(Team team : racing){
+            if(!world.playerRuns(io.rollingstart.StaffArea.LINEUPS, team.getOrganizationId()))
+                continue;
+            List<Long> seats = world.raceDriversOf(team.getId(), year, round);
+            int standIns = available(world, team, true, Map.of(), year, round).size() + available(world, team, false, Map.of(), year, round).size()
+                - (int) seats.stream().filter(d -> world.absenceCovering(d, year, round).isPresent()).count();
+            for(long d : seats)
+                if(world.player().get().getResting().contains(d)){
+                    if(standIns > 0 && world.absenceCovering(d, year, round).isEmpty()){
+                        world.addAbsence(d, OptionalLong.of(team.getId()), year, round, AbsenceReason.RESTED);
+                        standIns--;
+                    }
+                    world.restDriver(d, false);
+                }
+        }
     }
 
     private void rollInjuries(World world, Season season, int round){
@@ -164,6 +188,8 @@ public final class MidSeasonEngine {
             .thenComparing(Comparator.comparingDouble((Team t) -> world.pyramid(world.series(t.getSeriesId()).getPyramidId()).getPrestige()).reversed())
             .thenComparingLong(Team::getId));
 
+        rest(world, season, racing, year, round);
+
         // Seats in car order; a contracted driver keeps their car, and a stand-in takes
         // the car of the driver they replace (null = open)
         Map<Long, List<Long>> seats = new LinkedHashMap<>();
@@ -223,7 +249,15 @@ public final class MidSeasonEngine {
     // The team's reserves (reserve pass) or its organization's academy drivers, who
     // are free to stand in, best rated first with exact ties drawn
     private List<Long> candidates(World world, Team team, boolean reservePass, Map<Long, List<Long>> seats, Map<Long, Long> standingIn, int year, int round){
-        return bestRatedFirst(world, available(world, team, reservePass, standingIn, year, round));
+        if(!world.playerRuns(io.rollingstart.StaffArea.LINEUPS, team.getOrganizationId()))
+            return bestRatedFirst(world, available(world, team, reservePass, standingIn, year, round));
+        // 2.0: the owner's order, reserves and academy drivers together; whoever isn't in it comes after
+        List<Long> all = new ArrayList<>(available(world, team, true, standingIn, year, round));
+        all.addAll(available(world, team, false, standingIn, year, round));
+        List<Long> chosen = world.player().get().getStandIns().getOrDefault(team.getId(), List.of());
+        List<Long> ranked = new ArrayList<>(chosen.stream().filter(all::contains).toList());
+        ranked.addAll(bestRatedFirst(world, all.stream().filter(d -> !chosen.contains(d)).toList()));
+        return ranked;
     }
 
     // The free reserves or academy drivers, unordered (no dice)

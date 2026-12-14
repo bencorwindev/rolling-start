@@ -121,6 +121,17 @@ public class Season {
         this(id, year, calendars, driverRatings, teamRatings, raceLengths, playoffs, weekends, guestRaces, weeks, Map.of());
     }
 
+    // 2.0: the tyres of each series whose races have pit stops this season, set once as it's made
+    private Map<Long, TyreSupply> tyres = Map.of();
+
+    void setTyres(Map<Long, TyreSupply> supplies){
+        tyres = Collections.unmodifiableMap(new LinkedHashMap<>(supplies));
+    }
+
+    public Optional<TyreSupply> tyresFor(long seriesId){
+        return Optional.ofNullable(tyres.get(seriesId));
+    }
+
     // specShares: each spec series and its team share (0 to 1) for this season
     Season(long id, int year, Map<Long, List<Long>> calendars, Map<Long, Double> driverRatings, Map<Long, TeamRatingSnapshot> teamRatings,
            Map<Long, Map<Integer, RaceLength>> raceLengths, Map<Long, PlayoffFormat> playoffs, Map<Long, List<Integer>> weekends,

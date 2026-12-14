@@ -114,6 +114,7 @@ final class TrackViews {
         view.put("picked", picked.isLayout() ? picked.getId() : null);
         view.put("name", main.getName());
         view.put("country", main.getCountry().name());
+        view.put("rainPercent", Math.round(main.getRainChance() * 100));
         view.put("earlierNames", main.getEarlierNames().stream().map(n -> Map.of("name", n.name(), "to", n.lastSeason())).toList());
         all.into(world, view);
         List<Map<String, Object>> layoutRows = new ArrayList<>();
@@ -127,6 +128,7 @@ final class TrackViews {
         List<Map<String, Object>> rows = new ArrayList<>();
         for(RaceResult r : results){
             Map<String, Object> row = new LinkedHashMap<>();
+            row.put("raceId", r.getId());
             row.put("year", r.getSeason());
             row.put("week", world.season(r.getSeason()).weekOf(r.getRound()));
             row.put("layoutId", r.getTrackId());

@@ -4,6 +4,7 @@ import io.rollingstart.DiceRoller;
 import io.rollingstart.PlannedTeam;
 import io.rollingstart.Season;
 import io.rollingstart.Series;
+import io.rollingstart.StaffArea;
 import io.rollingstart.Team;
 import io.rollingstart.World;
 import java.util.LinkedHashMap;
@@ -17,15 +18,20 @@ import java.util.Objects;
 // is rolled again.
 //
 // It stops where the user decides something:
-//   ADDITIONS  step 4, after cuts and folds: add pyramids, series,
+//   TROUBLE    step 4, only in Organization mode: the player's organization owes too much, so
+//              they put in money or cut a team, then call advance
+//   ADDITIONS  step 4, after cuts and folds: in Organization mode the votes (VoteEngine), otherwise add pyramids, series,
 //              tracks or race lengths if you like, then call finishAdditions
 //   NEW_TEAMS  step 4, once new teams are planned: name each one with nameTeam
 //              (world.pendingNewTeams() lists them), then call advance
+//   RE_SIGNING, ACADEMY, MARKET, RESERVES, ENGINEERS, SPENDING  steps 7, 9, 10 (before each round, then
+//              with the results, before the reserves sign), 11 and 12 (before spending, then with the results), only in Organization mode and only where
+//              the player decides for themselves (World.playerRuns), then call carryOn
 //   CALENDARS  step 5: add or switch scoring systems if you like (the grids are known),
 //              then call confirmCalendars, with suggestedCalendars or your own
 // and returns SEASON_STARTED once step 12 has started the new season.
 public final class OffseasonRunner {
-    public enum Pause { ADDITIONS, NEW_TEAMS, CALENDARS, SEASON_STARTED }
+    public enum Pause { TROUBLE, ADDITIONS, NEW_TEAMS, CALENDARS, RE_SIGNING, ACADEMY, MARKET, RESERVES, ENGINEERS, SPENDING, SEASON_STARTED }
 
     private final DiceRoller dice;
     private final FinanceEngine finances;
@@ -36,6 +42,12 @@ public final class OffseasonRunner {
     private final AcademyEngine academies;
     private final CarNumberEngine numbers;
     private final MarketEngine market;
+    private final PowertrainEngine powertrains;
+    private final EngineerEngine engineers;
+    private final OwnerEngine owners;
+    private final MarketRounds rounds;
+    private final DevelopmentEngine development;
+    private final VoteEngine votes;
 
     public OffseasonRunner(DiceRoller dice, NameGenerator names){
         this.dice = Objects.requireNonNull(dice, "Dice roller must not be null");
@@ -48,25 +60,67 @@ public final class OffseasonRunner {
         this.academies = new AcademyEngine(dice);
         this.numbers = new CarNumberEngine(dice);
         this.market = new MarketEngine(dice);
+        this.powertrains = new PowertrainEngine(dice);
+        this.engineers = new EngineerEngine(dice, names);
+        this.owners = new OwnerEngine(dice, names);
+        this.rounds = new MarketRounds(dice);
+        this.development = new DevelopmentEngine(dice);
+        this.votes = new VoteEngine(dice, names);
     }
 
     // Runs steps from wherever the offseason is until the next pause
     public Pause advance(World world){
+        return advance(world, false);
+    }
+
+    // As advance, once the player has decided what this step waited for
+    public Pause carryOn(World world){
+        if(playerPause(world).isEmpty())
+            throw new IllegalStateException("The offseason isn't waiting for you");
+        return advance(world, true);
+    }
+
+    // What the player decides at the step the offseason has reached, if anything
+    public static java.util.Optional<Pause> playerPause(World world){
+        if(world.phase() != World.Phase.OFFSEASON || world.playerOrganization().isEmpty())
+            return java.util.Optional.empty();
+        long own = world.playerOrganization().get().getId();
+        return java.util.Optional.ofNullable(switch(world.offseasonStep()){
+            case 7 -> world.playerRuns(StaffArea.CONTRACTS, own) ? Pause.RE_SIGNING : null;
+            case 9 -> world.playerRuns(StaffArea.ACADEMY, own) && (world.runsAcademy(own) || !world.academyMembers(own, world.upcomingYear()).isEmpty()) ? Pause.ACADEMY : null;
+            case 10 -> !world.playerRuns(StaffArea.MARKET, own) ? null : MarketRounds.racesDone(world) ? Pause.RESERVES : Pause.MARKET;
+            case 11 -> world.playerRuns(StaffArea.ENGINEERS, own) ? Pause.ENGINEERS : null;
+            case 12 -> world.playerRuns(StaffArea.SPENDING, own) ? Pause.SPENDING : null;
+            default -> null;
+        });
+    }
+
+    private Pause advance(World world, boolean decided){
         if(world.phase() != World.Phase.OFFSEASON)
             throw new IllegalStateException("The offseason starts when the season closes");
         while(true){
+            if(world.offseasonStep() == 10 && MarketRounds.playerRuns(world))
+                rounds.open(world);
+            if(!decided && playerPause(world).isPresent())
+                return playerPause(world).get();
+            decided = false;
             switch(world.offseasonStep()){
                 case 1 -> finances.settle(world);
                 case 2 -> progression.progress(world);
-                case 3 -> progression.retire(world);
+                case 3 -> { progression.retire(world); owners.arrange(world); }   // 2.0: owners act before teams are cut
                 case 4 -> {
                     if(!world.newTeamsPlanned()){
                         finances.cutsAndFolds(world);   // does nothing if already done
+                        if(FinanceEngine.playerMustAct(world))
+                            return Pause.TROUBLE;
+                        votes.open(world);   // 2.0, only in Organization mode
                         return Pause.ADDITIONS;
                     }
                     if(!world.pendingNewTeams().isEmpty())
                         return Pause.NEW_TEAMS;
+                    owners.fillGaps(world);   // 2.0: new organizations
                     finances.managementChanges(world);
+                    powertrains.arrange(world);   // 2.0: now next season's teams are known
                 }
                 case 5 -> {
                     return Pause.CALENDARS;
@@ -74,10 +128,35 @@ public final class OffseasonRunner {
                 case 6 -> contracts.endContracts(world);
                 case 7 -> contracts.reSign(world);
                 case 8 -> rookies.generate(world);
-                case 9 -> academies.recruit(world);
-                case 10 -> market.raceMarket(world);
-                case 11 -> { market.reserveMarket(world); market.enduranceMarket(world); }
+                case 9 -> {
+                    boolean waiting = playerPause(world).isPresent() && world.player().get().getAcademyAsked().isEmpty() && !world.player().get().getAcademyTargets().isEmpty();
+                    academies.recruit(world);
+                    if(waiting){   // 2.0: who said yes, and a second look at who's left
+                        world.academyAnswered();
+                        return Pause.ACADEMY;
+                    }
+                    world.academyTargetsDone();
+                }
+                case 10 -> {
+                    if(world.driverMarket().isEmpty())
+                        market.raceMarket(world);
+                    else if(!MarketRounds.playerRuns(world))
+                        rounds.finish(world);   // handed back to the staff halfway
+                    else if(!MarketRounds.racesDone(world)){
+                        rounds.run(world);
+                        if(playerPause(world).isPresent())
+                            return playerPause(world).get();
+                    }
+                    engineers.turnYear(world);
+                    world.setDriverMarket(null);
+                }
+                case 11 -> { market.reserveMarket(world); world.reservesDone(); market.enduranceMarket(world); engineers.hireAndPair(world); world.engineersDone(); }
                 case 12 -> {
+                    if(world.player().isPresent() && !world.development().isDone()){   // 2.0
+                        development.develop(world, DevelopmentEngine.Plan.NOTHING);
+                        if(playerPause(world).isPresent())
+                            return playerPause(world).get();
+                    }
                     contracts.graduate(world);
                     numbers.assign(world);
                     world.startSeason();
@@ -94,6 +173,12 @@ public final class OffseasonRunner {
         requireStep(world, 4);
         if(world.newTeamsPlanned())
             throw new IllegalStateException("New teams have already been planned this offseason");
+        if(FinanceEngine.playerMustAct(world))
+            throw new IllegalStateException("Your organization owes too much: put in money or cut a team first");
+        if(Succession.mustRetire(world))
+            throw new IllegalStateException("It's time to retire: choose who takes over first");
+        votes.open(world);
+        votes.close(world);
         world.planNewTeams(dice);
         return advance(world);
     }
@@ -101,7 +186,10 @@ public final class OffseasonRunner {
     // Founds one planned team with the user's details; ratings, specialties and any new organization are rolled
     public Team nameTeam(World world, PlannedTeam planned, TeamGenerator.TeamDetails details){
         requireStep(world, 4);
-        return teams.found(world, planned, details);
+        Team team = teams.found(world, planned, details);
+        if(world.player().isPresent())
+            world.votes().payEntryFee(team.getId());
+        return team;
     }
 
     // Sets next season's calendars and carries on to the next pause (the season start)
@@ -115,6 +203,27 @@ public final class OffseasonRunner {
         world.setCalendars(calendars, raceLengths);
         world.advanceOffseason();
         return advance(world);
+    }
+
+    // 2.0, Organization mode: last season's calendars with the changes voted for. A series without a
+    // usable one gets up to ten tracks it can race at.
+    public Pause confirmVoted(World world){
+        requireStep(world, 5);
+        SeasonCalendars calendars = SeasonCalendars.of(world);
+        for(Series s : world.allSeries()){
+            if(s.isClass())
+                continue;   // races where its host does
+            boolean usable = !calendars.races(s.getId()).isEmpty() && calendars.races(s.getId()).stream().allMatch(r -> world.discipline(s.getId()).racesAt(world.track(r.trackId()).getDiscipline()));
+            if(usable)
+                continue;
+            List<Long> suited = new java.util.ArrayList<>(world.tracks().stream().filter(t -> world.discipline(s.getId()).racesAt(t.getDiscipline())).map(io.rollingstart.Track::getId).toList());
+            if(suited.isEmpty())
+                throw new IllegalStateException("No track suits the " + s.getName() + "; add one first");
+            for(int i = suited.size() - 1; i > 0; i--)
+                java.util.Collections.swap(suited, i, dice.draw(i + 1));
+            calendars.set(s, suited.subList(0, Math.min(10, suited.size())));
+        }
+        return calendars.confirm(world, this);
     }
 
     // Last season's calendars for every series that raced; a series added this offseason has none and needs one.

@@ -46,6 +46,8 @@ final class NewsViews {
         final String headline;
         final List<Map<String, Object>> drivers = new ArrayList<>();
         final List<Map<String, Object>> teams = new ArrayList<>();
+        final List<Map<String, Object>> owners = new ArrayList<>();   // 2.0
+        Long raceId;            // 2.0: the race it's about, for its story
         Item(String section, int round, int order, String headline){
             this.section = section;
             this.round = round;
@@ -93,6 +95,8 @@ final class NewsViews {
             row.put("headline", item.headline);
             row.put("drivers", item.drivers);
             row.put("teams", item.teams);
+            row.put("owners", item.owners);
+            row.put("raceId", item.raceId);
             rows.add(row);
         }
         return Map.of("year", year, "items", rows, "years", years(world));
@@ -174,6 +178,28 @@ final class NewsViews {
                 add(items, "preseason", 0, 6, t.getName(year) + " joins the " + world.series(t.getSeriesId()).getName(year))
                     .teams.add(BrowseViews.teamLink(world, t.getId(), year));
         }
+        // Powertrains (2.0)
+        for(PowertrainViews.Story story : PowertrainViews.news(world, year)){
+            Item item = add(items, "preseason", 0, 6, story.headline());
+            story.teamId().ifPresent(id -> item.teams.add(BrowseViews.teamLink(world, id, year)));
+        }
+        // Votes (2.0)
+        for(VoteViews.Story story : VoteViews.news(world, year)){
+            Item item = add(items, "preseason", 0, story.players() ? 3 : 6, story.headline());
+            if(story.teamId() != null)
+                item.teams.add(BrowseViews.teamLink(world, story.teamId(), year));
+        }
+        // Owners (2.0)
+        for(OwnerViews.Story story : OwnerViews.news(world, year)){
+            Item item = add(items, "preseason", 0, 4, story.headline());
+            story.ownerIds().forEach(id -> item.owners.add(OwnerViews.link(world.owners().owner(id))));
+        }
+        // Race engineers (2.0)
+        for(EngineerViews.Story story : EngineerViews.news(world, year)){
+            Item item = add(items, "preseason", 0, 8, story.headline());
+            story.driverId().ifPresent(id -> item.drivers.add(BrowseViews.driverLink(world, id)));
+            item.teams.add(BrowseViews.teamLink(world, story.teamId(), year));
+        }
         // Academy graduations
         for(AcademyContract a : world.academyContracts())
             if(a.getExitReason().filter(r -> r == AcademyExitReason.GRADUATED).isPresent() && a.getExitSeason() == closed){
@@ -198,9 +224,25 @@ final class NewsViews {
                 item.drivers.add(BrowseViews.driverLink(world, d.getId()));
                 item.teams.add(BrowseViews.teamLink(world, c.getTeamId(), year));
             }
+        // The biggest buyouts (2.0), and every one the player paid or was paid
+        List<io.rollingstart.Buyout> paid = world.getBuyouts().stream().filter(b -> b.season() == year).sorted(Comparator.comparingLong(io.rollingstart.Buyout::amount).reversed()).toList();
+        for(int i = 0; i < paid.size(); i++){
+            io.rollingstart.Buyout b = paid.get(i);
+            boolean players = world.isPlayers(world.team(b.fromTeamId()).getOrganizationId()) || world.isPlayers(world.team(b.toTeamId()).getOrganizationId());
+            if(i >= 3 && !players)
+                continue;
+            Item item = add(items, "preseason", 0, players ? 5 : 7, world.team(b.toTeamId()).getName(year) + " pay " + world.team(b.fromTeamId()).getName(year) + " " + dollars(b.amount()) + " to buy out " + world.driver(b.driverId()).getName() + "'s contract");
+            item.drivers.add(BrowseViews.driverLink(world, b.driverId()));
+            item.teams.add(BrowseViews.teamLink(world, b.toTeamId(), year));
+            item.teams.add(BrowseViews.teamLink(world, b.fromTeamId(), year));
+        }
         long rookies = world.drivers().stream().filter(d -> d.getDebutSeason() == year).count();
         if(rookies > 0 && year != world.getFirstYear())
             add(items, "preseason", 0, 9, rookies + " rookies arrive looking for seats");
+    }
+
+    static String dollars(long amount){
+        return amount >= 1_000_000 ? String.format(java.util.Locale.ROOT, "$%.1fM", amount / 1e6) : "$" + Math.round(amount / 1e3) + "k";
     }
 
     // The team the driver last raced for in a season
@@ -251,7 +293,7 @@ final class NewsViews {
             RaceEntry w = winner.get();
             Driver d = world.driver(w.driverId());
             int before = careerWins.getOrDefault(w.driverId(), 0) + winsEarlierThisSeason(world, year, w.driverId(), r);
-            int grid = w.gridPosition().orElse(0);
+            int grid = w.gridPosition().orElse(0), aboutRace = items.size();
             String fromGrid = grid >= LOW_GRID_WIN ? " from " + ordinal(grid) + " on the grid" : "";
             if(before == 0)   // one story for a first win, mentioning a win from far back
                 link(add(items, "round", round, 1, d.getName() + " takes a first career win" + fromGrid + " at " + track + " (" + name + ")"), world, w);
@@ -260,6 +302,8 @@ final class NewsViews {
             Integer exp = expectedOf.get(w.driverId());
             if(exp != null && exp >= UPSET_EXPECTED && before > 0)
                 link(add(items, "round", round, 3, "Upset at " + track + ": " + d.getName() + " wins for " + world.team(w.teamId()).getName(year) + " (" + name + ")"), world, w);
+            ConditionViews.story(world, r, w, track, name).ifPresent(line -> link(add(items, "round", round, 3, line), world, w));   // 2.0
+            items.subList(aboutRace, items.size()).forEach(item -> item.raceId = r.getId());
             if(!winners.add(w.driverId()))
                 allDifferent = false;
             if(allDifferent && winners.size() >= 3)
