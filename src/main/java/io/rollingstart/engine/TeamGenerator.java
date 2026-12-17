@@ -113,6 +113,62 @@ public final class TeamGenerator {
         return TeamDetails.withNewOrganization(team, country, organization);
     }
 
+    // 2.1: which of an organization's team names a new or bought team races under: likelier the more
+    // prestigious the series it comes from (World.seatScore), and less likely the more teams have
+    // raced under it already, at any time. Empty if there's none to choose from.
+    static Optional<Team> borrowedName(World world, List<Team> candidates, DiceRoller dice){
+        java.util.Map<String, Team> byName = new java.util.LinkedHashMap<>();   // a name two of its teams share comes from the more prestigious
+        candidates.stream().sorted(java.util.Comparator.comparingDouble((Team t) -> -world.seatScore(world.series(t.getSeriesId()))).thenComparingLong(Team::getId))
+            .forEach(t -> byName.putIfAbsent(t.getName(), t));
+        if(byName.isEmpty())
+            return Optional.empty();
+        java.util.Map<String, Integer> uses = new java.util.HashMap<>();
+        for(Team t : world.teams()){
+            java.util.Set<String> names = new java.util.HashSet<>();
+            names.add(t.getName());
+            t.getEarlierNames().forEach(e -> names.add(e.name()));
+            names.forEach(n -> uses.merge(n, 1, Integer::sum));
+        }
+        List<Team> named = List.copyOf(byName.values());
+        List<Integer> weights = named.stream().map(t -> (int) Math.max(1, Math.round(1000 * world.seatScore(world.series(t.getSeriesId())) / uses.getOrDefault(t.getName(), 1)))).toList();
+        return Optional.of(named.get(Weighted.pick(dice, weights)));
+    }
+
+    // 2.1: a new team the game names itself. With UniverseRules.existingOrganizationChance an
+    // existing computer organization founds it, under the name one of its teams races under (borrowedName), if one
+    // has the series' founding balance, no team in the series (or its classes) and a name nobody
+    // there uses; those with a team in the same pyramid three times as likely. Otherwise a new one.
+    public TeamDetails newTeamDetails(World world, long seriesId, NameGenerator names){
+        return newTeamDetails(world, seriesId, names, java.util.Set.of());
+    }
+    // busy: organizations already founding a team this offseason
+    public TeamDetails newTeamDetails(World world, long seriesId, NameGenerator names, java.util.Set<Long> busy){
+        double chance = world.getRules().universe().existingOrganizationChance();
+        if(chance > 0 && dice.chance(chance)){
+            Series series = world.series(seriesId);
+            long host = world.hostOf(seriesId).getId(), cost = startingBalance(world, seriesId);
+            java.util.Set<String> taken = new java.util.HashSet<>();
+            world.teams().stream().filter(t -> t.getStatus() == io.rollingstart.TeamStatus.ACTIVE && world.hostOf(t.getSeriesId()).getId() == host).forEach(t -> taken.add(t.getName()));
+            List<TeamDetails> options = new ArrayList<>();
+            List<Integer> weights = new ArrayList<>();
+            for(Organization o : world.organizations()){
+                if(!o.isActive() || world.isPlayers(o.getId()) || busy.contains(o.getId()) || o.getBalance() < cost)
+                    continue;
+                List<Team> own = world.activeTeamsOf(o.getId());
+                if(own.stream().anyMatch(t -> world.hostOf(t.getSeriesId()).getId() == host))
+                    continue;
+                java.util.Optional<Team> named = borrowedName(world, own.stream().filter(t -> !taken.contains(t.getName())).toList(), dice);
+                if(named.isEmpty())
+                    continue;
+                options.add(TeamDetails.existing(named.get().getName(), named.get().getNationality(), o.getId()));
+                weights.add(own.stream().anyMatch(t -> world.series(t.getSeriesId()).getPyramidId() == series.getPyramidId()) ? 3 : 1);
+            }
+            if(!options.isEmpty())
+                return options.get(Weighted.pick(dice, weights));
+        }
+        return randomDetails(world, names);
+    }
+
     // 1.3: up to the series' free places of starting teams with everything rolled: a random
     // nationality, a surname from it for "<name> Racing" and its own new "<name> Motorsport"
     // organization, never repeating a team or organization name already in the universe

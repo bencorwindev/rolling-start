@@ -8,6 +8,7 @@ import io.rollingstart.DriverMarket.Bid;
 import io.rollingstart.DriverMarket.Event;
 import io.rollingstart.DriverMarket.Kind;
 import io.rollingstart.DriverMarket.Tried;
+import io.rollingstart.PastOffer;
 import io.rollingstart.SeatContract;
 import io.rollingstart.StaffArea;
 import io.rollingstart.Team;
@@ -32,7 +33,8 @@ import java.util.Set;
 // have, and a driver under contract elsewhere who gets a better seat moves at once. The
 // player's own drivers are approached in every round but the last, so there is always time to
 // answer and to replace them. After the last round everyone signs, and the seats still open are
-// filled the way MarketEngine always does.
+// filled the way MarketEngine always does; since 2.1 the player fills their own from the drivers
+// without a contract, and their staff take any they leave, for the least pay and time.
 public final class MarketRounds {
     private final DiceRoller dice;
 
@@ -49,9 +51,19 @@ public final class MarketRounds {
             world.setDriverMarket(DriverMarket.open(((long) dice.roll(Integer.MAX_VALUE) << 31) ^ dice.roll(Integer.MAX_VALUE)));
     }
 
+    private static boolean roundsDone(World world){
+        return world.driverMarket().filter(m -> m.round() > world.getRules().transfers().rounds()).isPresent();
+    }
+    private static boolean seatsOpen(World world){
+        return world.playerOrganization().filter(o -> world.activeTeamsOf(o.getId()).stream().anyMatch(t -> world.openRaceSeats(t.getId()) > 0)).isPresent();
+    }
     // Whether every race seat is settled
     public static boolean racesDone(World world){
-        return world.driverMarket().filter(m -> m.round() > world.getRules().transfers().rounds()).isPresent();
+        return roundsDone(world) && !seatsOpen(world);
+    }
+    // 2.1: the rounds are over, and the player has seats left to fill
+    public static boolean fillingSeats(World world){
+        return roundsDone(world) && seatsOpen(world);
     }
 
     // The player's teams that may still take reserves
@@ -85,6 +97,8 @@ public final class MarketRounds {
     // Who the team could sign; contracted drivers only for a step up
     public boolean couldSign(World world, long driverId, Team team){
         Optional<SeatContract> current = seat(world, driverId);
+        if(current.isPresent() && roundsDone(world))
+            return false;
         return engine(world).mayJoin(world, new MarketEngine.Candidate(driverId, current), team) && current.filter(c -> world.team(c.getTeamId()).getOrganizationId() == team.getOrganizationId()).isEmpty();
     }
 
@@ -104,6 +118,12 @@ public final class MarketRounds {
             throw new IllegalArgumentException("The least you can pay is $" + least);
         if(salary > Math.max(most, buyout > 0 ? -1 : least))   // a minimum salary can always be promised, as elsewhere
             throw new IllegalArgumentException(most < least ? "You can't afford the buyout of $" + buyout + " and a salary" : "You can promise up to $" + most + " a year");
+        boolean now = roundsDone(world);   // nobody else is after them any more
+        if(now)
+            engine(world).sign(world, driverId, teamId, salary, seasons);
+        world.recordOffer(new PastOffer(world.upcomingYear(), market.round(), driverId, teamId, salary, seasons, buyout, now ? PastOffer.Result.SIGNED : PastOffer.Result.OUT, null));
+        if(now)
+            return;
         List<Bid> pending = new ArrayList<>(market.pending().stream().filter(b -> b.driverId() != driverId).toList());
         pending.add(new Bid(driverId, teamId, salary, seasons, buyout));
         world.setDriverMarket(market.withOffers(market.leading(), pending, market.approaches()));
@@ -112,6 +132,7 @@ public final class MarketRounds {
     // Takes back the player's offers to a driver
     public void withdraw(World world, long driverId){
         DriverMarket market = open(world, driverId);
+        world.endOffer(driverId, PastOffer.Result.WITHDRAWN, null);
         world.setDriverMarket(market.withOffers(market.leading().stream().filter(b -> b.driverId() != driverId || !players(world, b)).toList(),
             market.pending().stream().filter(b -> b.driverId() != driverId).toList(), market.approaches()));
     }
@@ -144,11 +165,18 @@ public final class MarketRounds {
     // ---------------------------------------------------------------- a round
 
     public void run(World world){
+        run(world, false);
+    }
+    private void run(World world, boolean staff){
         DriverMarket market = market(world);
         TransferRules rules = world.getRules().transfers();
-        if(market.round() > rules.rounds())
+        if(racesDone(world))
             throw new IllegalStateException("The driver market is over");
         long own = world.playerOrganization().get().getId();
+        if(roundsDone(world)){
+            leaveToStaff(world, market, own);
+            return;
+        }
         MarketEngine engine = engine(world);
         List<Event> events = new ArrayList<>();
         Set<Long> settled = new HashSet<>(market.settled());
@@ -217,15 +245,31 @@ public final class MarketRounds {
             else
                 leading.add(b);
         }
-        if(last)
+        for(Event e : events)
+            if(e.kind() == Kind.SIGNED || e.kind() == Kind.OUTBID || e.kind() == Kind.REFUSED)
+                world.endOffer(e.driverId(), PastOffer.Result.valueOf(e.kind().name()), e.kind() == Kind.SIGNED ? null : e.otherTeamId());
+        if(last && staff)
             engine.fillRest(world, own);
+        else if(last)
+            engine.fillOthers(world, own);
         world.setDriverMarket(new DriverMarket(market.seed(), market.round() + 1, leading, List.of(), approaches, List.copyOf(settled), last ? List.of() : List.copyOf(tried), events));
+    }
+
+    // The seats the player didn't fill
+    private void leaveToStaff(World world, DriverMarket market, long own){
+        List<Event> events = new ArrayList<>();
+        for(SeatContract c : engine(world).fillCheaply(world, own)){
+            long salary = c.salaryFor(world.upcomingYear());
+            events.add(new Event(Kind.STAFF, c.getDriverId(), c.getTeamId(), null, salary));
+            world.recordOffer(new PastOffer(world.upcomingYear(), market.round(), c.getDriverId(), c.getTeamId(), salary, c.lengthInSeasons(), 0, PastOffer.Result.STAFF, null));
+        }
+        world.setDriverMarket(new DriverMarket(market.seed(), market.round(), List.of(), List.of(), List.of(), market.settled(), List.of(), events));
     }
 
     // Their staff take over: the rounds left are run, with nothing more from the player
     public void finish(World world){
         while(!racesDone(world))
-            run(world);
+            run(world, true);
     }
 
     // One of the player's drivers chooses between their seat and the offer they were made
@@ -299,7 +343,7 @@ public final class MarketRounds {
         world.driver(driverId);
         if(!playerRuns(world))
             throw new IllegalStateException("Your staff run the driver market; take it over first");
-        if(market.round() > world.getRules().transfers().rounds())
+        if(racesDone(world))
             throw new IllegalStateException("The race seats are settled");
         return market;
     }

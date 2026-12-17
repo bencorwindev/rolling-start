@@ -47,13 +47,20 @@ public class Season {
 
     public static final int MAX_WEEKENDS = 52;
     public static final int MAX_RACES_PER_WEEK = 4;   // per series (Ben)
-    public static final int MAX_ROUNDS = MAX_WEEKENDS * MAX_RACES_PER_WEEK;
+    public static final int MAX_ROUNDS_PER_WEEK = 2 * MAX_RACES_PER_WEEK;   // 2.1: each race can have a sprint before it
+    public static final int MAX_ROUNDS = MAX_WEEKENDS * MAX_ROUNDS_PER_WEEK;
 
     // The round of each race from each series' weeks (non-decreasing, 1 to MAX_WEEKENDS, at
     // most MAX_RACES_PER_WEEK in one week). A week takes as many rounds as the most races any
     // series runs in it; the k-th race of a series that week runs in the week's k-th round. So
     // round = week + the extra rounds of earlier weeks + (k - 1): without doubled weeks, round = week.
     public static Map<Long, List<Integer>> roundsFor(Map<Long, List<Integer>> weeks){
+        return roundsFor(weeks, MAX_RACES_PER_WEEK);
+    }
+
+    // 2.1: as above, allowing up to perWeek races of a series in one week (sprints included;
+    // World checks the races without them)
+    public static Map<Long, List<Integer>> roundsFor(Map<Long, List<Integer>> weeks, int perWeek){
         int[] slots = new int[MAX_WEEKENDS + 2];
         java.util.Arrays.fill(slots, 1);
         for(Map.Entry<Long, List<Integer>> series : weeks.entrySet()){
@@ -67,8 +74,9 @@ public class Season {
                 if(week < previous)
                     throw new IllegalArgumentException("Series " + series.getKey() + "'s races must be in week order");
                 inWeek = week == previous ? inWeek + 1 : 1;
-                if(inWeek > MAX_RACES_PER_WEEK)
-                    throw new IllegalArgumentException("Series " + series.getKey() + " has more than " + MAX_RACES_PER_WEEK + " races in week " + week);
+                if(inWeek > perWeek)
+                    throw new IllegalArgumentException("Series " + series.getKey() + " has more than " + MAX_RACES_PER_WEEK + " races in week " + week
+                        + (perWeek > MAX_RACES_PER_WEEK ? ", or more sprints than races" : ""));
                 slots[week] = Math.max(slots[week], inWeek);
                 previous = week;
             }
@@ -126,6 +134,69 @@ public class Season {
 
     void setTyres(Map<Long, TyreSupply> supplies){
         tyres = Collections.unmodifiableMap(new LinkedHashMap<>(supplies));
+    }
+
+    // 2.1: races that differ from their series' usual race (series ID to round to format), set
+    // once as the season is made. A sprint comes just before a race (not a sprint) of the same
+    // series, in the same week and at the same track; a week has at most MAX_RACES_PER_WEEK
+    // races besides its sprints; a series with playoffs has its sprints in the regular season.
+    private Map<Long, Map<Integer, RaceFormat>> formats = Map.of();
+
+    void setFormats(Map<Long, Map<Integer, RaceFormat>> given){
+        if(given == null)
+            throw new IllegalArgumentException("Race formats must not be null");
+        Map<Long, Map<Integer, RaceFormat>> copy = new LinkedHashMap<>();
+        for(Map.Entry<Long, Map<Integer, RaceFormat>> series : given.entrySet()){
+            long id = series.getKey();
+            if(series.getValue() == null || !calendars.containsKey(id))
+                throw new IllegalArgumentException("Series " + id + " has race formats but no calendar");
+            List<Integer> rounds = weekends.get(id), seriesWeeks = weeks.get(id);
+            List<Long> tracks = calendars.get(id);
+            Map<Integer, RaceFormat> kept = new java.util.TreeMap<>();
+            for(Map.Entry<Integer, RaceFormat> race : series.getValue().entrySet()){
+                if(race.getKey() == null || race.getValue() == null)
+                    throw new IllegalArgumentException("Race formats cannot contain null values");
+                int i = rounds.indexOf(race.getKey());
+                if(i < 0)
+                    throw new IllegalArgumentException("Series " + id + " has no race in round " + race.getKey());
+                RaceFormat format = race.getValue();
+                if(format.sprint()){
+                    if(i + 1 >= rounds.size() || !seriesWeeks.get(i + 1).equals(seriesWeeks.get(i)) || !tracks.get(i + 1).equals(tracks.get(i))
+                            || given.get(id).getOrDefault(rounds.get(i + 1), RaceFormat.NORMAL).sprint())
+                        throw new IllegalArgumentException("A sprint comes just before a race of its series at the same track in the same week");
+                    PlayoffFormat playoff = playoffs.get(id);
+                    if(playoff != null && i >= rounds.size() - playoff.totalRaces())
+                        throw new IllegalArgumentException("Sprints are for the regular season, before the playoffs");
+                }
+                if(!format.isNormal())
+                    kept.put(race.getKey(), format);
+            }
+            if(!kept.isEmpty())
+                copy.put(id, Collections.unmodifiableMap(kept));
+        }
+        for(Map.Entry<Long, List<Integer>> series : weeks.entrySet()){
+            Map<Integer, Integer> perWeek = new java.util.HashMap<>();
+            List<Integer> rounds = weekends.get(series.getKey());
+            for(int i = 0; i < rounds.size(); i++)
+                if(!copy.getOrDefault(series.getKey(), Map.of()).getOrDefault(rounds.get(i), RaceFormat.NORMAL).sprint()
+                        && perWeek.merge(series.getValue().get(i), 1, Integer::sum) > MAX_RACES_PER_WEEK)
+                    throw new IllegalArgumentException("Series " + series.getKey() + " has more than " + MAX_RACES_PER_WEEK + " races in week " + series.getValue().get(i));
+        }
+        formats = Collections.unmodifiableMap(copy);
+    }
+
+    public RaceFormat formatFor(long seriesId, int round){
+        return formats.getOrDefault(seriesId, Map.of()).getOrDefault(round, RaceFormat.NORMAL);
+    }
+    public boolean isSprint(long seriesId, int round){
+        return formatFor(seriesId, round).sprint();
+    }
+    public Map<Long, Map<Integer, RaceFormat>> getFormats(){
+        return formats;
+    }
+    // Races that aren't sprints
+    public int mainRaceCount(long seriesId){
+        return raceCount(seriesId) - (int) formats.getOrDefault(seriesId, Map.of()).values().stream().filter(RaceFormat::sprint).count();
     }
 
     public Optional<TyreSupply> tyresFor(long seriesId){

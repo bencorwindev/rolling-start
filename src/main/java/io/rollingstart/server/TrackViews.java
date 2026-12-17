@@ -62,7 +62,8 @@ final class TrackViews {
     static List<Map<String, Object>> tracks(World world){
         Map<Long, Tally> tallies = new HashMap<>();
         for(RaceResult r : world.raceResults())
-            tallies.computeIfAbsent(world.track(r.getTrackId()).getMain().getId(), k -> new Tally()).add(world, r);
+            if(!r.isSprint())   // 2.1: a track's races and winners leave out sprints
+                tallies.computeIfAbsent(world.track(r.getTrackId()).getMain().getId(), k -> new Tally()).add(world, r);
         List<Map<String, Object>> rows = new ArrayList<>();
         for(Track t : world.tracks()){
             if(t.isLayout())
@@ -102,7 +103,7 @@ final class TrackViews {
         Tally all = new Tally();
         List<RaceResult> results = new ArrayList<>();
         for(RaceResult r : world.raceResults())
-            if(tallies.containsKey(r.getTrackId())){
+            if(!r.isSprint() && tallies.containsKey(r.getTrackId())){
                 results.add(r);
                 all.add(world, r);
                 tallies.get(r.getTrackId()).add(world, r);

@@ -323,6 +323,24 @@ public class StaffDecisionsTest {
         assertFalse(w.academyMembers(own(w), w.upcomingYear()).contains(gone));
     }
 
+    // 2.1: if what a step waited for goes away (the last academy member let go, with no top-tier
+    // team), Continue carries on instead of leaving the offseason stuck part-way through it
+    @Test void anOffseasonThatNoLongerWaitsCarriesOn() throws Exception {
+        Game game = top();
+        World w = game.requireWorld();
+        game.finishSeason();
+        game.finishAdditions();
+        game.carryOn();
+        assertEquals(Game.Pause.ACADEMY, game.pause());
+        w.runArea(StaffArea.ACADEMY, false);   // behind the game's back, as letting the last member go was
+        assertEquals(Game.Pause.NONE, game.pause());
+        assertEquals(9, w.offseasonStep());
+        game.carryOn();
+        assertEquals(Game.Pause.ENGINEERS, game.pause());
+        toSeason(game);
+        assertThrows(IllegalStateException.class, game::carryOn);   // nothing to carry on in a season
+    }
+
     @Test void youHireEngineers() throws Exception {
         Game game = top();
         World w = game.requireWorld();

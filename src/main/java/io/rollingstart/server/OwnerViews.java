@@ -59,13 +59,13 @@ final class OwnerViews {
             if(year < first)
                 continue;
             Map<Long, Tally> byTeam = new HashMap<>();
-            world.teams().forEach(t -> owners.ofIn(t.getOrganizationId(), year).ifPresent(o -> byTeam.put(t.getId(), tallies.get(o.id()))));
+            world.teams().forEach(t -> owners.ofIn(t.getOrganizationId(year), year).ifPresent(o -> byTeam.put(t.getId(), tallies.get(o.id()))));
             for(Series series : world.allSeries()){
                 Map<Long, Long> teamOf = new HashMap<>();   // each driver's last team in the series
                 for(RaceResult result : world.resultsFor(year, series.getId())){
                     for(RaceEntry e : result.getEntries())
                         teamOf.put(e.driverId(), e.teamId());
-                    result.winner().filter(w -> w.status().isClassified()).map(w -> byTeam.get(w.teamId())).ifPresent(t -> t.wins++);
+                    result.raceWinner().map(w -> byTeam.get(w.teamId())).ifPresent(t -> t.wins++);
                 }
                 Optional<SeriesStandings> table = season.finalStandings(series.getId());
                 if(table.isEmpty())
@@ -257,7 +257,8 @@ final class OwnerViews {
             row.put("organization", organization(world, x));
             describe(row, x);
             put(row, tallies.get(x.id()));
-            row.put("teams", world.teamsOf(x.organizationId()).stream()
+            row.put("teams", world.teams().stream()
+                .filter(t -> hadTeam(t, x))
                 .filter(t -> t.getFirstSeason() <= (x.current() ? Integer.MAX_VALUE : x.endSeason()) && (t.getStatus() == io.rollingstart.TeamStatus.ACTIVE || t.getFoldedSeason() >= x.startSeason()))
                 .map(t -> {
                     Map<String, Object> team = new LinkedHashMap<>(BrowseViews.teamLink(world, t.getId()));
@@ -274,6 +275,19 @@ final class OwnerViews {
         view.put("transfers", owners.transfers().stream().filter(t -> t.ownerId() == id)
             .map(t -> Map.of("year", t.season(), "organization", BrowseViews.orgLink(world, t.organizationId()), "amount", t.amount())).toList());
         return view;
+    }
+
+    // 2.1: whether the team was the organization's for any of the seasons the ownership covers
+    private static boolean hadTeam(io.rollingstart.Team t, Ownership x){
+        if(x.current() && t.getOrganizationId() == x.organizationId())
+            return true;
+        int from = t.getFirstSeason();
+        for(io.rollingstart.TeamSale s : t.getSales()){
+            if(s.fromOrganizationId() == x.organizationId() && s.season() > x.startSeason() && (x.current() || from <= x.endSeason()))
+                return true;
+            from = s.season();
+        }
+        return t.getOrganizationId() == x.organizationId() && (x.current() || from <= x.endSeason());
     }
 
     private static int lastRaced(World world){

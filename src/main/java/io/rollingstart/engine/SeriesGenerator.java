@@ -62,10 +62,14 @@ public final class SeriesGenerator {
             : world.addPyramid(name, Math.round(world.pyramids().stream().mapToDouble(Pyramid::getPrestige).min().orElse(1) * PRESTIGE * 100.0) / 100.0).getID();
         Series series = world.addSeries(name, pyramid, like != null ? like.getTier() : 1, cars, least, Math.max(least, MOST_TEAMS + 2 * dice.draw(2)), points, length,
             like != null ? like.getStages() : 1, null, spec, discipline);
+        if(like != null && like.isSpecLocked())
+            world.changeSpecLock(series.getId(), true);   // 2.1
         if(like != null)
             world.changeDriversPerCar(series.getId(), like.getDriversPerCar());
         if(spec == null && (like != null ? like.isElectric() : dice.chance(ELECTRIC)))
             world.changeElectric(series.getId(), true);
+        if(like != null && like.isWomenOnly())
+            world.changeWomenOnly(series.getId(), true);   // 2.1
         Optional<TyreSupply> tyres = like != null ? like.getTyres() : world.allSeries().stream().flatMap(s -> s.getTyres().stream()).findFirst();
         if(tyres.isPresent())   // pit stops, if the universe has them
             new TyreEngine(dice, names).supply(world, series.getId(), tyres.get().twoTypes());

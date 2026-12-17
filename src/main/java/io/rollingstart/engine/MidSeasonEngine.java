@@ -162,7 +162,7 @@ public final class MidSeasonEngine {
                 if(!dice.chance(chance))
                     continue;
                 Optional<Long> driver = world.raceDriversOf(team.getId(), year, round).stream()
-                    .filter(d -> world.absenceCovering(d, year, round).isEmpty() && world.lineupOfDriver(d, year, round).isEmpty() && !world.isGuest(d, year, round))
+                    .filter(d -> world.openToGender(d, host.getId()) && world.absenceCovering(d, year, round).isEmpty() && world.lineupOfDriver(d, year, round).isEmpty() && !world.isGuest(d, year, round))
                     .max(Comparator.comparingDouble((Long d) -> world.driver(d).getRating()).thenComparing(Comparator.reverseOrder()));
                 driver.ifPresent(d -> world.addGuestEntry(host.getId(), team.getId(), d));
             }

@@ -138,6 +138,33 @@ public class VoteTest {
         assertFalse(((List<?>) VoteViews.votes(w).get("mine")).isEmpty());
     }
 
+    // 2.1: a locked spec series can't be voted out of it; an unlocked one can
+    @Test void lockedSpecSeriesStaySpec() throws Exception {
+        Game game = start();
+        World w = game.requireWorld();
+        game.finishSeason();
+        Series series = top(w);
+        Idea own = Idea.of(Kind.OWN_CARS);
+        w.changeSpec(series.getId(), 0.3);
+        assertTrue(VoteEngine.regulations(w, series.getId()).contains(own));
+        w.changeSpecLock(series.getId(), true);
+        assertFalse(VoteEngine.regulations(w, series.getId()).contains(own));
+        assertThrows(RuntimeException.class, () -> votes(game).propose(w, series.getId(), own));
+        for(Series s : w.allSeries())
+            if(s.isSpec())
+                w.changeSpecLock(s.getId(), true);
+        List<Long> locked = w.allSeries().stream().filter(Series::isSpecLocked).map(Series::getId).toList();
+        for(int season = 0; season < 6; season++){
+            game.finishAdditions();
+            while(game.pause() != Game.Pause.IN_SEASON)
+                game.carryOn();
+            game.finishSeason();
+            World now = game.requireWorld();
+            locked.forEach(id -> assertTrue(now.series(id).isSpec()));
+            assertTrue(now.votes().proposals().stream().noneMatch(p -> p.idea().kind() == Kind.OWN_CARS && locked.contains(p.seriesId())));
+        }
+    }
+
     // Every rule there is, voted in one way or another, then raced
     @Test void everyRuleCanChangeAndTheNextSeasonRuns() throws Exception {
         for(Kind kind : Kind.values()){

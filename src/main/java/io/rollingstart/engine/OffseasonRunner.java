@@ -289,6 +289,24 @@ public final class OffseasonRunner {
         return advance(world);
     }
 
+    // 2.1: last season's sprints and races with their own scoring (they go with the suggested calendars)
+    public static Map<Long, Map<Integer, io.rollingstart.RaceFormat>> suggestedFormats(World world){
+        if(world.upcomingCalendars().isPresent())
+            return world.upcomingFormats();
+        Season last = world.currentSeason().orElseThrow(() -> new IllegalStateException("No season has been played"));
+        return Map.copyOf(last.getFormats());
+    }
+
+    // As confirmCalendars with names, with sprints and races with their own scoring (series ID to round to format)
+    public Pause confirmCalendars(World world, Map<Long, List<Long>> calendars, Map<Long, Map<Integer, io.rollingstart.RaceLength>> raceLengths, Map<Long, List<Integer>> weekends,
+                                  Map<Long, java.util.Set<Integer>> openToGuests, Map<Long, Map<Integer, String>> raceNames, Map<Long, Map<Integer, io.rollingstart.RaceFormat>> formats){
+        requireStep(world, 5);
+        world.setCalendars(calendars, raceLengths, weekends, openToGuests, formats);
+        world.setRaceNames(raceNames);
+        world.advanceOffseason();
+        return advance(world);
+    }
+
     // Last season's races with their own length, for the series that raced (they go with the suggested calendars)
     public static Map<Long, Map<Integer, io.rollingstart.RaceLength>> suggestedRaceLengths(World world){
         if(world.upcomingCalendars().isPresent())

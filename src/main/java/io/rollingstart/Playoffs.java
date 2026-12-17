@@ -50,7 +50,7 @@ public final class Playoffs {
         for(RaceResult result : regular)
             for(RaceEntry e : result.getEntries()){
                 tally.add(e.driverId(), e);
-                if(e.status().isClassified() && e.position().orElse(0) == 1)
+                if(!result.isSprint() && e.status().isClassified() && e.position().orElse(0) == 1)   // 2.1: sprint points count, not their wins
                     wins.merge(e.driverId(), 1, Integer::sum);
                 stageWins.merge(e.driverId(), e.stageWins(), Integer::sum);
             }

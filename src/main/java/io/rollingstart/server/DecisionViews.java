@@ -235,6 +235,8 @@ final class DecisionViews {
         view.put("round", market.round());
         view.put("rounds", world.getRules().transfers().rounds());
         view.put("season", year);
+        view.put("filling", MarketRounds.fillingSeats(world));   // 2.1: past the rounds, with seats left
+        view.put("past", pastOffers(world));
         view.put("budget", MarketRounds.available(world, own.getId(), -1));
         view.put("events", market.events().stream().map(e -> {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -333,6 +335,8 @@ final class DecisionViews {
                 row.put("until", current.map(SeatContract::getEndSeason).orElse(null));
                 row.put("buyout", buyout);
                 row.put("leader", leader == null ? null : seatLink(world, leader.teamId()));
+                row.put("last", world.lastOffer(d.getId()).filter(o -> o.result() != io.rollingstart.PastOffer.Result.STAFF)
+                    .map(o -> Map.of("teamId", o.teamId(), "salary", o.salary(), "seasons", o.seasons())).orElse(null));   // 2.1
                 row.put("options", options);
                 rows.add(row);
             }
@@ -360,6 +364,24 @@ final class DecisionViews {
         DriverMarket.Bid bid = world.driverMarket().flatMap(m -> m.approaches().stream().map(DriverMarket.Approach::bid).filter(b -> b.driverId() == driverId).findFirst())
             .orElseThrow(() -> new IllegalArgumentException("Nobody has made them an offer"));
         return staying(rounds.margin(world, driverId, world.team(world.raceContractOf(driverId, world.upcomingYear(), 1).get().getTeamId()), salary, world.team(bid.teamId()), bid.salary()));
+    }
+    // 2.1: the player's offers in the driver markets, latest first
+    static List<Map<String, Object>> pastOffers(World world){
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for(io.rollingstart.PastOffer o : world.getPastOffers()){
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("season", o.season());
+            row.put("round", o.round() > world.getRules().transfers().rounds() ? null : o.round());
+            row.put("driver", BrowseViews.driverLink(world, o.driverId()));
+            row.put("team", seatLink(world, o.teamId()));
+            row.put("salary", o.salary());
+            row.put("seasons", o.seasons());
+            row.put("buyout", o.buyout());
+            row.put("result", o.result().name());
+            row.put("other", o.otherTeamId() == null ? null : seatLink(world, o.otherTeamId()));
+            rows.add(0, row);
+        }
+        return rows;
     }
     private static Map<String, Object> bid(World world, DriverMarket.Bid b, boolean leading){
         Map<String, Object> row = new LinkedHashMap<>();
@@ -500,13 +522,17 @@ final class DecisionViews {
                 return r;
             }).toList());
             Set<Long> refused = world.requirePlayer().getEngineersRefused();
-            row.put("candidates", EngineerEngine.candidates(world, t.getId()).stream().filter(c -> !refused.contains(c.engineer().getId())).limit(40).map(c -> {
+            // 2.1: everybody on the market, best first, so the page can search them and show the willing
+            // ones too (the best 40 were usually all holding out for better teams)
+            long least = EngineerEngine.least(world, t.getId());
+            row.put("candidates", EngineerEngine.candidates(world, t.getId()).stream().filter(c -> !refused.contains(c.engineer().getId())).map(c -> {
                 Map<String, Object> r = engineer(world, c.engineer());
                 long ask = world.engineers().ask(c.engineer().getId(), t.getId());
                 r.put("ask", ask);
-                r.put("least", EngineerEngine.least(world, t.getId()));
+                r.put("least", least);
                 r.put("most", EngineerEngine.most(world, c.engineer().getId(), t.getId()));
-                r.put("mood", engineerMood(world, c.engineer().getId(), t.getId(), ask));
+                r.put("willing", c.interested());
+                r.put("mood", mood(EngineerEngine.refusal(world, c.engineer().getId(), t.getId(), c.interested(), ask)));
                 return r;
             }).toList());
             return row;

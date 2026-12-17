@@ -92,6 +92,7 @@ public final class OwnerEngine {
             if(!changed && !offer(world, organization, now.get()))
                 takeProfit(world, organization);
         }
+        new TeamMarket(dice, names).trade(world);   // 2.1
         fillGaps(world);
     }
 

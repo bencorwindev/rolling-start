@@ -174,7 +174,7 @@ public final class FinanceEngine {
     // Sum of a team's net results over every settled season, for reports
     public static long lifetimeNet(World world, long teamId){
         long total = 0;
-        for(OrganizationFinances record : world.financesOf(world.team(teamId).getOrganizationId()))
+        for(OrganizationFinances record : world.allFinances())
             for(TeamFinances line : record.teams())
                 if(line.teamId() == teamId)
                     total += line.net();

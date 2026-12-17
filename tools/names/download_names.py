@@ -44,6 +44,7 @@ COUNTRIES = {
     "QAT": ["Q846"], "RUS": ["Q159", "Q34266"], "SAU": ["Q851"], "SGP": ["Q334"], "ZAF": ["Q258"],
     "KOR": ["Q884"], "ESP": ["Q29"], "SWE": ["Q34"], "CHE": ["Q39"], "TUR": ["Q43"],
     "GBR": ["Q145", "Q174193", "Q161885"], "ARE": ["Q878"], "USA": ["Q30"],
+    "POL": ["Q36"], "SMR": ["Q238"],   # 2.1
 }
 
 # Not in the game, but share naming traditions with countries that need topping up

@@ -114,9 +114,12 @@ public class RaceResultTest {
             assertThrows(IllegalArgumentException.class, () -> new RaceEntry(1, 100, 1.5, 0, 1.5, 0, 50, 150,
                 OptionalInt.of(1), OptionalInt.of(50), OptionalDouble.of(0), OptionalDouble.of(100), OptionalInt.of(50), OptionalLong.of(5_400_000), FINISHED, OptionalInt.of(1), 0, false, false));
         }
-        @Test void unclassifiedCannotScore(){
-            Exception e = assertThrows(IllegalArgumentException.class, () -> started(1, 2, 100, 100, DNF_NOT_CLASSIFIED, 1, 2, false));
-            assertEquals("Only classified drivers or the pole sitter can score points", e.getMessage());
+        @Test void onlyStartersCanScoreUnclassified(){
+            Exception e = assertThrows(IllegalArgumentException.class, () -> new RaceEntry(1, 100, 1.5, 0, 1.5, 0, 50, 150,
+                OptionalInt.empty(), OptionalInt.empty(), OptionalDouble.empty(), OptionalDouble.empty(), OptionalInt.empty(), OptionalLong.empty(),
+                DNQ, OptionalInt.empty(), 2, false, false));
+            assertEquals("Only classified drivers, starters with qualifying points or the pole sitter can score points", e.getMessage());
+            assertDoesNotThrow(() -> started(1, 2, 100, 100, DNF_NOT_CLASSIFIED, 1, 2, false));   // 2.1: IMSA's qualifying points stay; World checks the sum
         }
         @Test void poleSitterKeepsBonusWhenNotClassified(){
             assertDoesNotThrow(() -> started(1, 1, 100, 100, DNS, 1, 1, false));

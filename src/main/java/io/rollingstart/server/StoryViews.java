@@ -52,7 +52,7 @@ final class StoryViews {
         view.put("week", world.season(year).weekOf(r.getRound()));
         view.put("seriesId", r.getSeriesId());
         view.put("series", world.series(r.getSeriesId()).getName(year));
-        view.put("raceName", world.raceName(r.getSeriesId(), year, r.getRound()).orElse(null));
+        view.put("raceName", r.isSprint() ? world.raceTitle(r) : world.raceName(r.getSeriesId(), year, r.getRound()).orElse(null));
         view.put("track", track.getName(year));
         view.put("trackId", track.getId());
         view.put("trackType", track.getTrackType(year).name());

@@ -13,6 +13,7 @@ import io.rollingstart.Gender;
 import io.rollingstart.ManagementStyle;
 import io.rollingstart.Nationality;
 import io.rollingstart.Organization;
+import io.rollingstart.PastOffer;
 import io.rollingstart.SeatContract;
 import io.rollingstart.Series;
 import io.rollingstart.StaffArea;
@@ -99,6 +100,8 @@ public class MarketRoundsTest {
             game.carryOn();
         }
         World w = game.requireWorld();
+        if(MarketRounds.fillingSeats(w))
+            game.carryOn();   // left to the staff
         assertEquals(Game.Pause.RESERVES, game.pause());
         w.teams().stream().filter(t -> t.getStatus() == io.rollingstart.TeamStatus.ACTIVE).forEach(t -> assertEquals(0, w.openRaceSeats(t.getId())));
         MarketRounds rounds = new MarketRounds(game.dice());
@@ -260,11 +263,118 @@ public class MarketRoundsTest {
                 game.skipMarket();
                 World w = game.requireWorld();
                 Optional<DriverMarket> market = w.driverMarket();
-                assertTrue(game.pause() != Game.Pause.MARKET || !market.get().approaches().isEmpty() || !market.get().events().isEmpty());
+                assertTrue(game.pause() != Game.Pause.MARKET || !market.get().approaches().isEmpty() || !market.get().events().isEmpty() || MarketRounds.fillingSeats(w));
                 while(game.pause() != Game.Pause.IN_SEASON)
                     game.carryOn();
             }
         }
+    }
+
+    // ---------------------------------------------------------------- 2.1: the player's own last seats, and their offers
+
+    // A market with a seat free at the player's team
+    private Game withASeat(boolean top) throws Exception {
+        for(int i = 0; i < 30; i++){
+            Game game = start(top);
+            toMarket(game);
+            World w = game.requireWorld();
+            if(MarketRounds.freeSeats(w, team(w).getId(), -1) > 0)
+                return game;
+        }
+        throw new AssertionError("No seat came free");
+    }
+    private static void toTheEnd(Game game) throws Exception {
+        for(int round = 0; round < 5; round++)
+            game.carryOn();
+    }
+    private static List<Long> couldSign(Game game, boolean free){
+        World w = game.requireWorld();
+        MarketRounds rounds = new MarketRounds(game.dice());
+        return w.drivers().stream().filter(d -> d.getStatus() != io.rollingstart.DriverStatus.RETIRED && w.raceContractOf(d.getId(), w.upcomingYear(), 1).isEmpty() == free && rounds.couldSign(w, d.getId(), team(w))).map(d -> d.getId()).toList();
+    }
+
+    @Test void thePlayerFillsTheirOwnLastSeats() throws Exception {
+        for(boolean top : new boolean[]{ true, false }){
+            Game game = withASeat(top);
+            World w = game.requireWorld();
+            long t = team(w).getId(), least = w.minimumSalary(t);
+            toTheEnd(game);
+            assertTrue(MarketRounds.fillingSeats(w) && !MarketRounds.racesDone(w));
+            assertEquals(Game.Pause.MARKET, game.pause());
+            for(Team other : w.teams())   // everyone else is done
+                if(other.getStatus() == io.rollingstart.TeamStatus.ACTIVE && other.getId() != t)
+                    assertEquals(0, w.openRaceSeats(other.getId()));
+            assertEquals(true, DecisionViews.market(w, game.dice()).get("filling"));
+            assertTrue(couldSign(game, false).isEmpty());
+            game.saves().flush();   // it can wait in a save
+            game.load("Mine" + games.size());
+            World now = game.requireWorld();
+            assertTrue(MarketRounds.fillingSeats(now));
+            MarketRounds rounds = new MarketRounds(game.dice());
+            while(MarketRounds.fillingSeats(now)){
+                long driver = couldSign(game, true).get(0);
+                assertThrows(IllegalArgumentException.class, () -> rounds.bid(now, driver, t, 2, least - 1));
+                rounds.bid(now, driver, t, 2, least);
+                SeatContract c = now.raceContractOf(driver, now.upcomingYear(), 1).get();
+                assertEquals(t, c.getTeamId());
+                assertEquals(2, c.lengthInSeasons());
+                assertEquals(PastOffer.Result.SIGNED, now.lastOffer(driver).get().result());
+            }
+            assertEquals(Game.Pause.RESERVES, game.pause());
+            while(game.pause() != Game.Pause.IN_SEASON)
+                game.carryOn();
+        }
+    }
+
+    @Test void seatsLeftToTheStaffAreCheapAndShort() throws Exception {
+        for(boolean top : new boolean[]{ true, false }){
+            Game game = withASeat(top);
+            World w = game.requireWorld();
+            long t = team(w).getId();
+            toTheEnd(game);
+            List<Long> before = w.raceDriversOf(t, w.upcomingYear(), 1);
+            game.skipMarket();
+            assertTrue(MarketRounds.racesDone(w));
+            List<Long> signed = w.raceDriversOf(t, w.upcomingYear(), 1).stream().filter(d -> !before.contains(d)).toList();
+            assertFalse(signed.isEmpty());
+            for(long d : signed){
+                SeatContract c = w.raceContractOf(d, w.upcomingYear(), 1).get();
+                long paid = c.salaryFor(w.upcomingYear()) - c.getSubsidy().map(s -> s.amounts().get(0)).orElse(0L);
+                assertEquals(w.minimumSalary(t), paid);
+                assertEquals(1, c.lengthInSeasons());
+                assertEquals(PastOffer.Result.STAFF, w.lastOffer(d).get().result());
+            }
+            assertEquals(signed.size(), w.driverMarket().get().events().stream().filter(e -> e.kind() == DriverMarket.Kind.STAFF).count());
+        }
+    }
+
+    @Test void offersAreRememberedWithHowTheyEnded() throws Exception {
+        Game game = withASeat(true);
+        World w = game.requireWorld();
+        MarketRounds rounds = new MarketRounds(game.dice());
+        long t = team(w).getId(), least = w.minimumSalary(t), driver = couldSign(game, true).get(0);
+        rounds.bid(w, driver, t, 1, least);
+        rounds.bid(w, driver, t, 2, least + 5);   // before the round is played: only the new one counts
+        assertEquals(1, w.getPastOffers().size());
+        assertEquals(PastOffer.Result.OUT, w.lastOffer(driver).get().result());
+        rounds.withdraw(w, driver);
+        PastOffer last = w.lastOffer(driver).get();
+        assertEquals(PastOffer.Result.WITHDRAWN, last.result());
+        assertEquals(least + 5, last.salary());
+        Object shown = ((List<?>) DecisionViews.market(w, game.dice()).get("candidates")).stream().filter(c -> ((Map<?, ?>) c).get("last") != null).findFirst().map(c -> ((Map<?, ?>) c).get("last")).orElse(null);
+        if(shown != null)   // among the best listed
+            assertEquals(Map.of("teamId", t, "salary", least + 5, "seasons", 2), shown);
+        rounds.bid(w, driver, t, 3, least);
+        toTheEnd(game);
+        last = w.lastOffer(driver).get();
+        assertTrue(last.result() == PastOffer.Result.SIGNED || last.result() == PastOffer.Result.OUTBID, last.toString());
+        assertEquals(last.result() == PastOffer.Result.OUTBID, last.otherTeamId() != null);
+        assertEquals(last.result() == PastOffer.Result.SIGNED, w.raceContractOf(driver, w.upcomingYear(), 1).filter(c -> c.getTeamId() == t).isPresent());
+        List<PastOffer> kept = List.copyOf(w.getPastOffers());
+        game.saves().flush();
+        game.load("Mine" + games.size());
+        assertEquals(kept, game.requireWorld().getPastOffers());
+        assertEquals(kept.size(), DecisionViews.pastOffers(game.requireWorld()).size());
     }
 
     // Random offers for ten seasons: every seat stays filled and every page builds
@@ -293,7 +403,7 @@ public class MarketRoundsTest {
                             if(can >= least)
                                 rounds.bid(w, (Long) row.get("id"), t, 1 + random.nextInt(4), Math.min(Math.min(most, can), Math.max(least, (Long) option.get("ask"))));
                         }
-                        if(random.nextInt(4) == 0)
+                        if(random.nextInt(4) == 0 && !MarketRounds.racesDone(w))
                             w.driverMarket().get().leading().stream().filter(b -> w.team(b.teamId()).getOrganizationId() == own(w)).findFirst().ifPresent(b -> rounds.withdraw(w, b.driverId()));
                         DecisionViews.market(w, game.dice());
                     }
@@ -301,6 +411,7 @@ public class MarketRoundsTest {
                     if(w.driverMarket().isPresent())
                         signed += w.driverMarket().get().events().stream().filter(e -> e.kind() == DriverMarket.Kind.SIGNED).count();
                 }
+                assertTrue(w.getPastOffers().stream().noneMatch(o -> o.result() == PastOffer.Result.OUT));
                 int year = w.currentSeason().get().getYear();
                 for(Team t : w.teams())
                     if(t.getStatus() == io.rollingstart.TeamStatus.ACTIVE)

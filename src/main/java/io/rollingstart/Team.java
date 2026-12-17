@@ -9,9 +9,11 @@ public class Team {
     private final NameHistory name;
     private final long id;
     private final long seriesId;
-    private final long organizationId;
+    private long organizationId;           // now; see also sales
+    private final List<TeamSale> sales = new java.util.ArrayList<>();   // 2.1: oldest first
     private TeamStatus status;
-    private final Nationality nationality;
+    private Nationality nationality;   // 2.1: now; a buyer may change it in the offseason they buy the team
+    private final List<EarlierNationality> earlierNationalities = new java.util.ArrayList<>();   // 2.1: oldest first
     private final int firstSeason;
     private int foldedSeason;
     private boolean shutDown;   // folded by the commissioner rather than cut for money
@@ -171,11 +173,70 @@ public class Team {
     public long getOrganizationId(){
         return organizationId;
     }
+    // 2.1: whose it was in a season
+    public long getOrganizationId(int season){
+        for(TeamSale sale : sales)
+            if(season < sale.season())
+                return sale.fromOrganizationId();
+        return organizationId;
+    }
+    public List<TeamSale> getSales(){
+        return java.util.Collections.unmodifiableList(sales);
+    }
+    void sold(TeamSale sale){
+        if(sale.teamId() != id || sale.fromOrganizationId() != organizationId || (!sales.isEmpty() && sales.get(sales.size() - 1).season() >= sale.season()))
+            throw new IllegalArgumentException("This sale doesn't follow from " + getName() + "'s owners so far");
+        sales.add(sale);
+        organizationId = sale.toOrganizationId();
+    }
+    // Loading: organizationId is already the latest owner's
+    void restoreSales(List<TeamSale> saved){
+        for(int i = 0; i < saved.size(); i++)
+            if((i > 0 && (saved.get(i).season() <= saved.get(i - 1).season() || saved.get(i).fromOrganizationId() != saved.get(i - 1).toOrganizationId()))
+                    || (i == saved.size() - 1 && saved.get(i).toOrganizationId() != organizationId))
+                throw new IllegalArgumentException("Team " + id + "'s sales don't lead to its owner");
+        sales.clear();
+        sales.addAll(saved);
+    }
     public TeamStatus getStatus(){
         return status;
     }
     public Nationality getNationality(){
         return nationality;
+    }
+    // 2.1: the flag it raced under in a season
+    public Nationality getNationality(int season){
+        for(EarlierNationality e : earlierNationalities)
+            if(season <= e.lastSeason())
+                return e.nationality();
+        return nationality;
+    }
+    public List<EarlierNationality> getEarlierNationalities(){
+        return List.copyOf(earlierNationalities);
+    }
+    // lastSeason is the old flag's final season. Changing twice before a season replaces the newer
+    // flag rather than recording it, and changing back forgets the change.
+    void changeNationality(Nationality newNationality, int lastSeason){
+        if(newNationality == null)
+            throw new IllegalArgumentException("Nationality must not be null");
+        if(newNationality == nationality)
+            return;
+        EarlierNationality last = earlierNationalities.isEmpty() ? null : earlierNationalities.get(earlierNationalities.size() - 1);
+        if(last != null && last.lastSeason() == lastSeason && last.nationality() == newNationality)
+            earlierNationalities.remove(earlierNationalities.size() - 1);
+        else if(last == null || last.lastSeason() < lastSeason)
+            earlierNationalities.add(new EarlierNationality(nationality, lastSeason));
+        nationality = newNationality;
+    }
+    void restoreEarlierNationalities(List<EarlierNationality> saved){
+        earlierNationalities.clear();
+        int previous = Integer.MIN_VALUE;
+        for(EarlierNationality e : saved == null ? List.<EarlierNationality>of() : saved){
+            if(e.lastSeason() <= previous)
+                throw new IllegalArgumentException("Earlier nationalities must be in order of season");
+            previous = e.lastSeason();
+            earlierNationalities.add(e);
+        }
     }
     public double getRating(){
         return rating;

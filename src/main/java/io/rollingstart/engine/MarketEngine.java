@@ -58,6 +58,9 @@ public final class MarketEngine {
         this.seed = seed;
     }
 
+    private long waiting = -1;     // 2.1: the organization whose seats are left open for now
+    private boolean cheap;         // 2.1: minimum pay and the shortest contracts, for seats the player left open
+
     // A random factor for a team and driver: rolled, or the same every time for a seed
     private double noise(String key, double least, double most){
         if(seed == null)
@@ -79,6 +82,27 @@ public final class MarketEngine {
         }
     }
 
+    // 2.1: the same for everyone else's seats; the player fills their own
+    List<SeatContract> fillOthers(World world, long organizationId){
+        waiting = organizationId;
+        try{
+            return fillRest(world, organizationId);
+        }
+        finally{
+            waiting = -1;
+        }
+    }
+    // 2.1: and the seats the player leaves, by their staff
+    List<SeatContract> fillCheaply(World world, long organizationId){
+        cheap = true;
+        try{
+            return fillRest(world, organizationId);
+        }
+        finally{
+            cheap = false;
+        }
+    }
+
     // ---------------------------------------------------------------- race market (step 10)
 
     // Step 10, or during setup to fill a new career's grids from the starting field
@@ -86,16 +110,28 @@ public final class MarketEngine {
         requireSetupOrStep(world, 10);
         List<SeatContract> signed = new ArrayList<>();
         for(int pass = 0; pass < MAX_PASSES; pass++){
-            List<Team> open = world.teams().stream().filter(t -> t.getStatus() == TeamStatus.ACTIVE && world.openRaceSeats(t.getId()) > 0).toList();
+            List<Team> open = world.teams().stream().filter(t -> t.getStatus() == TeamStatus.ACTIVE && t.getOrganizationId() != waiting && world.openRaceSeats(t.getId()) > 0).toList();
             if(open.isEmpty())
                 return List.copyOf(signed);
             Map<Long, Long> holds = match(world, open, raceCandidates(world));
+            if(holds.isEmpty() && moreWomen(world, open))
+                continue;   // 2.1
             if(holds.isEmpty())
                 throw new IllegalStateException("The market could not fill " + open.size() + " teams' open seats");
             for(Map.Entry<Long, Long> hold : holds.entrySet())
                 signed.add(signRace(world, hold.getKey(), hold.getValue()));
         }
         throw new IllegalStateException("The market did not settle");
+    }
+
+    // 2.1: the women who arrived went elsewhere, so more come for the seats left in women-only
+    // series; false when nobody is missing there. The player's last seats always find someone.
+    private boolean moreWomen(World world, List<Team> open){
+        int seats = open.stream().filter(t -> cheap || world.series(t.getSeriesId()).isWomenOnly()).mapToInt(t -> world.openRaceSeats(t.getId())).sum();
+        RookieGenerator generator = new RookieGenerator(dice, new NameGenerator());
+        for(int i = 0; i < seats; i++)
+            generator.woman(world);
+        return seats > 0;
     }
 
     // A candidate and the tiers they may move to (null = anywhere, for free agents)
@@ -275,6 +311,8 @@ public final class MarketEngine {
                        Map<Long, Long> heldBy, Map<Long, Long> heldCost, List<Team> teams, long buyout){
         long ask = FinanceEngine.bid(world, driverId, team.getId());
         long minimum = world.minimumSalary(team.getId());
+        if(cheap)
+            return minimum;
         Organization organization = world.organization(team.getOrganizationId());
         if(buyout == 0 && organization.getManagementStyle().canExceedForPriority() && isPriorityTarget(world, team, driverId, preferences))
             return Math.max(minimum, ask);
@@ -308,7 +346,7 @@ public final class MarketEngine {
     }
 
     private SeatContract signRace(World world, long driverId, long teamId){
-        return sign(world, driverId, teamId, offers.get(driverId), 0);
+        return sign(world, driverId, teamId, offers.get(driverId), cheap ? world.getRules().career().minRaceContractSeasons() : 0);
     }
 
     // seasons: 0 lets the team's staff choose
@@ -386,7 +424,7 @@ public final class MarketEngine {
             Optional<Long> pick = world.drivers().stream()
                 .filter(d -> d.getStatus() != DriverStatus.RETIRED)
                 .map(Driver::getId)
-                .filter(d -> world.otherDiscipline(d, team.getSeriesId()).isEmpty())   // 1.3
+                .filter(d -> world.openToGender(d, team.getSeriesId()) && world.otherDiscipline(d, team.getSeriesId()).isEmpty())   // 1.3, 2.1
                 .filter(d -> world.contractsOfDriver(d).stream().noneMatch(c -> c.getType() == io.rollingstart.ContractType.ENDURANCE && c.isActiveIn(year, 1)))
                 .filter(d -> world.raceContractOf(d, year, 1).map(c -> {
                     Series main = world.series(world.team(c.getTeamId()).getSeriesId());
@@ -472,7 +510,7 @@ public final class MarketEngine {
         List<Long> ownDrivers = world.raceDriversOf(team.getId(), year, 1);
         return world.drivers().stream()
             .filter(d -> d.getStatus() != DriverStatus.RETIRED && !ownDrivers.contains(d.getId()) && world.reserveContractOf(d.getId(), year, 1).isEmpty()
-                && world.otherDiscipline(d.getId(), team.getSeriesId()).isEmpty()   // 1.3
+                && world.openToGender(d.getId(), team.getSeriesId()) && world.otherDiscipline(d.getId(), team.getSeriesId()).isEmpty()   // 1.3, 2.1
                 && world.raceContractOf(d.getId(), year, 1).map(c -> world.reserveAllowed(team.getId(), c.getTeamId())).orElse(true))
             .toList();
     }

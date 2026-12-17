@@ -37,7 +37,7 @@ final class ConditionViews {
     static Map<String, Object> wetRecord(World world, long driverId){
         int starts = 0, wins = 0;
         for(RaceResult r : world.raceResults())
-            if(r.getConditions().isWet()){
+            if(r.getConditions().isWet() && !r.isSprint()){
                 Optional<RaceEntry> e = r.entryFor(driverId).filter(x -> x.gridPosition().isPresent());
                 starts += e.isPresent() ? 1 : 0;
                 wins += e.filter(x -> x.status().isClassified() && x.position().orElse(0) == 1).isPresent() ? 1 : 0;

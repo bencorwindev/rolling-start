@@ -124,6 +124,32 @@ public class SpecSeriesTest {
         }
     }
 
+    // 2.1
+    @Nested class Locked {
+        @Test void onlyASpecSeriesUntilItIsOrdinaryAgain(){
+            TestWorld w = new TestWorld();
+            assertThrows(IllegalArgumentException.class, () -> w.world.changeSpecLock(w.formula.getId(), true));
+            w.world.changeSpec(w.formula.getId(), 0.3);
+            w.world.changeSpecLock(w.formula.getId(), true);
+            w.world.changeSpec(w.formula.getId(), 0.2);   // the team share can still change
+            assertTrue(w.formula.isSpecLocked());
+            w.world.changeSpec(w.formula.getId(), null);
+            assertFalse(w.formula.isSpecLocked());
+        }
+        @Test void savedAndOffInEarlierSaves(){
+            TestWorld w = new TestWorld();
+            w.world.changeSpec(w.formula.getId(), 0.3);
+            assertFalse(new Gson().toJson(w.world.toSave()).contains("specLocked"));
+            w.world.changeSpecLock(w.formula.getId(), true);
+            World loaded = World.restore(new Gson().fromJson(new Gson().toJson(w.world.toSave()), WorldSave.class));
+            assertTrue(loaded.series(w.formula.getId()).isSpecLocked());
+        }
+        @Test void notMidSeason(){
+            TestWorld w = spec(0.25);
+            assertThrows(IllegalStateException.class, () -> w.world.changeSpecLock(w.formula.getId(), true));
+        }
+    }
+
     @Nested class Saves {
         @Test void theSeriesAndEachSeasonKeepTheirSetting(){
             TestWorld w = spec(0.25);

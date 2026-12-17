@@ -1,6 +1,7 @@
 package io.rollingstart.engine;
 
 import io.rollingstart.Proposal;
+import io.rollingstart.RaceFormat;
 import io.rollingstart.RaceLength;
 import io.rollingstart.Season;
 import io.rollingstart.Series;
@@ -12,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -19,13 +21,20 @@ import java.util.TreeMap;
 // voted for. Each race keeps its week, length, name and guests when others come and go.
 // Classes race in their series' races, so they aren't listed.
 public final class SeasonCalendars {
-    // length null: the series' own; name null: the track's
-    public record Race(long trackId, int week, RaceLength length, boolean guests, String name){
+    // length null: the series' own; name null: the track's. 2.1: scoring empty: the series';
+    // sprint null: none before it
+    public record Race(long trackId, int week, RaceLength length, boolean guests, String name, OptionalLong scoring, Sprint sprint){
+        public Race(long trackId, int week, RaceLength length, boolean guests, String name){
+            this(trackId, week, length, guests, name, OptionalLong.empty(), null);
+        }
         // A race that stands out from the rest: computer owners leave it alone
         public boolean isSpecial(){
-            return length != null || guests;
+            return length != null || guests || scoring.isPresent() || sprint != null;
         }
     }
+
+    // 2.1: a sprint before a race, at its track in its week (length null: the series' own)
+    public record Sprint(RaceLength length, int reversedGrid, OptionalLong scoring){}
 
     private final Map<Long, List<Race>> races = new LinkedHashMap<>();
 
@@ -36,18 +45,27 @@ public final class SeasonCalendars {
         Map<Long, List<Long>> tracks = OffseasonRunner.suggestedCalendars(world);
         Map<Long, List<Integer>> weeks = new LinkedHashMap<>(OffseasonRunner.suggestedWeekends(world));
         tracks.forEach((id, list) -> weeks.computeIfAbsent(id, k -> java.util.stream.IntStream.rangeClosed(1, list.size()).boxed().toList()));
-        Map<Long, List<Integer>> rounds = Season.roundsFor(weeks);
+        Map<Long, List<Integer>> rounds = Season.roundsFor(weeks, Season.MAX_ROUNDS_PER_WEEK);
         Map<Long, Map<Integer, RaceLength>> lengths = OffseasonRunner.suggestedRaceLengths(world);
+        Map<Long, Map<Integer, RaceFormat>> formats = OffseasonRunner.suggestedFormats(world);
         Map<Long, Set<Integer>> guests = OffseasonRunner.suggestedGuestRaces(world);
         Map<Long, Map<Integer, String>> names = OffseasonRunner.suggestedRaceNames(world);
         tracks.forEach((id, list) -> {
             if(world.series(id).isClass())
                 return;
             List<Race> own = new ArrayList<>();
+            Sprint sprint = null;
             for(int i = 0; i < list.size(); i++){
                 int round = rounds.get(id).get(i);
-                own.add(new Race(list.get(i), weeks.get(id).get(i), lengths.getOrDefault(id, Map.of()).get(round),
-                    guests.getOrDefault(id, Set.of()).contains(round), names.getOrDefault(id, Map.of()).get(round)));
+                RaceFormat format = formats.getOrDefault(id, Map.of()).getOrDefault(round, RaceFormat.NORMAL);
+                RaceLength length = lengths.getOrDefault(id, Map.of()).get(round);
+                if(format.sprint()){   // it goes with the race after it
+                    sprint = new Sprint(length, format.reversedGrid(), format.scoringSystemId());
+                    continue;
+                }
+                own.add(new Race(list.get(i), weeks.get(id).get(i), length, guests.getOrDefault(id, Set.of()).contains(round), names.getOrDefault(id, Map.of()).get(round),
+                    format.scoringSystemId(), sprint));
+                sprint = null;
             }
             calendars.races.put(id, own);
         });
@@ -118,26 +136,45 @@ public final class SeasonCalendars {
     OffseasonRunner.Pause confirm(World world, OffseasonRunner runner){
         Map<Long, List<Long>> tracks = new LinkedHashMap<>();
         Map<Long, List<Integer>> weeks = new LinkedHashMap<>();
-        races.forEach((id, own) -> {
-            tracks.put(id, own.stream().map(Race::trackId).toList());
-            weeks.put(id, own.stream().map(Race::week).toList());
+        races.forEach((id, own) -> {   // a sprint is a race of its own just before its race
+            List<Long> t = new ArrayList<>();
+            List<Integer> w = new ArrayList<>();
+            for(Race race : own){
+                if(race.sprint() != null){
+                    t.add(race.trackId());
+                    w.add(race.week());
+                }
+                t.add(race.trackId());
+                w.add(race.week());
+            }
+            tracks.put(id, t);
+            weeks.put(id, w);
         });
-        Map<Long, List<Integer>> rounds = Season.roundsFor(weeks);
+        Map<Long, List<Integer>> rounds = Season.roundsFor(weeks, Season.MAX_ROUNDS_PER_WEEK);
         Map<Long, Map<Integer, RaceLength>> lengths = new LinkedHashMap<>();
         Map<Long, Set<Integer>> guests = new LinkedHashMap<>();
         Map<Long, Map<Integer, String>> names = new LinkedHashMap<>();
+        Map<Long, Map<Integer, RaceFormat>> formats = new LinkedHashMap<>();
         races.forEach((id, own) -> {
-            for(int i = 0; i < own.size(); i++){
-                Race race = own.get(i);
-                int round = rounds.get(id).get(i);
+            int k = 0;
+            for(Race race : own){
+                if(race.sprint() != null){
+                    int round = rounds.get(id).get(k++);
+                    if(race.sprint().length() != null)
+                        lengths.computeIfAbsent(id, x -> new TreeMap<>()).put(round, race.sprint().length());
+                    formats.computeIfAbsent(id, x -> new TreeMap<>()).put(round, RaceFormat.sprint(race.sprint().reversedGrid(), race.sprint().scoring()));
+                }
+                int round = rounds.get(id).get(k++);
                 if(race.length() != null)
-                    lengths.computeIfAbsent(id, k -> new TreeMap<>()).put(round, race.length());
+                    lengths.computeIfAbsent(id, x -> new TreeMap<>()).put(round, race.length());
                 if(race.guests())
-                    guests.computeIfAbsent(id, k -> new LinkedHashSet<>()).add(round);
+                    guests.computeIfAbsent(id, x -> new LinkedHashSet<>()).add(round);
                 if(race.name() != null)
-                    names.computeIfAbsent(id, k -> new TreeMap<>()).put(round, race.name());
+                    names.computeIfAbsent(id, x -> new TreeMap<>()).put(round, race.name());
+                if(race.scoring().isPresent())
+                    formats.computeIfAbsent(id, x -> new TreeMap<>()).put(round, RaceFormat.scoredBy(race.scoring().getAsLong()));
             }
         });
-        return runner.confirmCalendars(world, tracks, lengths, weeks, guests, names);
+        return runner.confirmCalendars(world, tracks, lengths, weeks, guests, names, formats);
     }
 }

@@ -37,14 +37,21 @@ public final class StartingField {
         RookieGenerator generator = new RookieGenerator(dice, names);
         var rules = world.getRules().generation();
         List<Driver> drivers = new ArrayList<>();
+        int women = womensPlaces(world);   // 2.1
         for(int i = 0; i < size; i++)
-            drivers.add(generator.newDriver(world, rules.startingMinAge() + Weighted.pick(dice, rules.startingAgeWeights()), true));
+            drivers.add(generator.newDriver(world, rules.startingMinAge() + Weighted.pick(dice, rules.startingAgeWeights()), true, i < women));
         MarketEngine market = new MarketEngine(dice);
         List<SeatContract> race = market.raceMarket(world);
         List<SeatContract> reserves = market.reserveMarket(world);
         new EngineerEngine(dice, names).arrange(world);   // 2.0
         new OwnerEngine(dice, names).fillGaps(world);
         return new Result(List.copyOf(drivers), race, reserves);
+    }
+
+    // 2.1: the race seats and reserve places only women can have
+    private static int womensPlaces(World world){
+        return world.teams().stream().filter(t -> t.getStatus() == TeamStatus.ACTIVE && world.series(t.getSeriesId()).isWomenOnly())
+            .mapToInt(t -> world.series(t.getSeriesId()).seatsPerTeam() + (world.series(t.getSeriesId()).isTopTier() ? world.getRules().career().maxReservesPerTeam() : 0)).sum();
     }
 
     // Race seats + tier-1 reserve places + the rookie buffer

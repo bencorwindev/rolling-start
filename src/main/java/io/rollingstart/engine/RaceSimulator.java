@@ -104,12 +104,13 @@ public final class RaceSimulator {
         long trackId = season.trackFor(seriesId, round)
             .orElseThrow(() -> new IllegalArgumentException(series.getName() + " has no race in round " + round));
         Track track = world.track(trackId);
-        ScoringSystem scoring = world.scoringSystem(series.getScoringSystemId());
+        ScoringSystem scoring = world.scoringFor(seriesId, year, round);   // 2.1: a race can have its own
+        int reversedGrid = season.formatFor(seriesId, round).reversedGrid();
         RaceRules raceRules = world.getRules().race();
         TimingRules timing = world.getRules().timing();
         int totalLaps = world.totalLapsFor(seriesId, year, round);
         double distanceKm = (double) totalLaps * track.getLengthMetres(year) / 1000.0;
-        List<Integer> stageEnds = Series.stageEndLaps(series.getStages(), totalLaps);
+        List<Integer> stageEnds = world.stageEndLaps(seriesId, year, round);   // none in a sprint
 
         RaceStrategy strategy = world.strategyFor(seriesId, year, round).orElse(null);   // null without pit stops
         EventRules events = world.getRules().events();
@@ -169,6 +170,12 @@ public final class RaceSimulator {
             throw new IllegalStateException(series.getName() + " has no drivers in round " + round);
 
         qualify(cars, raceRules, series.getCarsPerTeam() * series.getMaxTeams());
+        if(reversedGrid > 0){   // 2.1: a sprint's top qualifiers start in reverse
+            int starters = (int) cars.stream().filter(c -> c.gridPosition > 0).count();
+            for(Car car : cars)
+                if(car.gridPosition > 0)
+                    car.gridPosition = io.rollingstart.RaceResult.gridFor(car.gridPosition, reversedGrid, starters);
+        }
         List<Car> grid = cars.stream().filter(c -> c.gridPosition > 0).sorted(Comparator.comparingInt(c -> c.gridPosition)).toList();
         for(Car car : grid)
             car.gridBonus = raceRules.gridBonusPercent(car.gridPosition, grid.size());
@@ -200,11 +207,27 @@ public final class RaceSimulator {
         awardFastestLap(order, scoring);
         for(Car car : order)
             car.points = (car.status.isClassified() ? scoring.pointsForPosition(car.position) : 0)
-                + (car.gridPosition == 1 ? scoring.getPoleBonus() : 0) + (car.fastestLap ? scoring.getFastestLapBonus() : 0) + car.stagePoints;
+                + (car.gridPosition == 1 ? scoring.getPoleBonus() : 0) + (car.fastestLap ? scoring.getFastestLapBonus() : 0) + car.stagePoints
+                + (car.gridPosition > 0 ? scoring.qualifyingPointsForGrid(car.gridPosition) : 0);
         assignLaps(order, totalLaps, timing, stageEnds.isEmpty() && !early);
         assignTimes(order, totalLaps, world.lapMillisFor(seriesId, track, year) * events.timeFactor(conditions, totalLaps), timing);
 
-        return world.addRaceResult(seriesId, order.stream().flatMap(c -> c.toEntries().stream()).toList(), conditions);
+        List<RaceEntry> entries = order.stream().flatMap(c -> c.toEntries().stream()).toList();
+        if(scoring.countsLapsLed())
+            entries = withLapsLed(world.lapsLed(seriesId, entries, conditions), entries, scoring);
+        return world.addRaceResult(seriesId, entries, conditions);
+    }
+
+    // 2.1: each starter's laps led and the points they bring (the disqualified forfeit those)
+    private static List<RaceEntry> withLapsLed(java.util.Map<Long, Integer> led, List<RaceEntry> entries, ScoringSystem scoring){
+        int most = led.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        return entries.stream().map(e -> {
+            if(!led.containsKey(e.driverId()))
+                return e;
+            java.util.OptionalInt laps = java.util.OptionalInt.of(led.get(e.driverId()));
+            int bonus = e.status() == FinishStatus.DSQ ? 0 : scoring.extraPoints(java.util.OptionalInt.empty(), laps, most);
+            return e.withLapsLed(laps, e.points() + bonus);
+        }).toList();
     }
 
     private static Season currentSeason(World world){

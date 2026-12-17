@@ -61,6 +61,17 @@ public class Series {
     // 2.0: electric powertrains, or not (as in saves from before 2.0)
     private boolean electric;
 
+    // 2.1: only women race in it, in reserve or as guests too
+    private boolean womenOnly;
+
+    void changeWomenOnly(boolean womenOnly){
+        this.womenOnly = womenOnly;
+    }
+
+    public boolean isWomenOnly(){
+        return womenOnly;
+    }
+
     void changeElectric(boolean electric){
         this.electric = electric;
     }
@@ -74,6 +85,21 @@ public class Series {
     void changeSpec(Double share){
         requireSpecShare(share);
         specShare = share == null ? null : Math.round(share * 100.0) / 100.0;
+        if(share == null)
+            specLocked = false;
+    }
+
+    // 2.1: a spec series for good: its teams can't vote to build their own cars
+    private boolean specLocked;
+
+    void changeSpecLock(boolean locked){
+        if(locked && specShare == null)
+            throw new IllegalArgumentException("Only a spec series can be locked as spec");
+        specLocked = locked;
+    }
+
+    public boolean isSpecLocked(){
+        return specLocked;
     }
 
     public static void requireSpecShare(Double share){

@@ -153,8 +153,12 @@ public final class Game {
         while(pause != OffseasonRunner.Pause.SEASON_STARTED && OffseasonRunner.playerPause(now).isEmpty())   // some steps may wait for the owner
             pause = switch(pause){
                 case NEW_TEAMS -> {
-                    for(PlannedTeam planned : now.pendingNewTeams())
-                        runner.nameTeam(now, planned, teams.randomDetails(now, names));
+                    java.util.Set<Long> busy = new java.util.HashSet<>();
+                    for(PlannedTeam planned : now.pendingNewTeams()){
+                        TeamGenerator.TeamDetails details = teams.newTeamDetails(now, planned.seriesId(), names, busy);   // 2.1
+                        details.organizationId().ifPresent(busy::add);
+                        runner.nameTeam(now, planned, details);
+                    }
                     yield runner.advance(now);
                 }
                 case CALENDARS -> runner.confirmVoted(now);
@@ -217,8 +221,11 @@ public final class Game {
     }
 
     // 2.0: the owner has decided what the offseason waited for
+    // 2.1: also when what it waited for went away (the last academy member let go), so it can't stick
     public void carryOn() throws IOException {
-        runThrough(requireWorld(), runner().carryOn(world));
+        World now = requireWorld();
+        boolean stranded = now.phase() == World.Phase.OFFSEASON && now.player().isPresent() && pause() == Pause.NONE;
+        runThrough(now, stranded ? runner().advance(now) : runner().carryOn(now));
         autosave();
     }
 
@@ -226,7 +233,7 @@ public final class Game {
     public void skipMarket() throws IOException {
         do
             runThrough(requireWorld(), runner().carryOn(world));
-        while(pause() == Pause.MARKET && world.driverMarket().filter(m -> m.approaches().isEmpty() && m.events().isEmpty()).isPresent());
+        while(pause() == Pause.MARKET && !io.rollingstart.engine.MarketRounds.fillingSeats(world) && world.driverMarket().filter(m -> m.approaches().isEmpty() && m.events().isEmpty()).isPresent());
         autosave();
     }
 

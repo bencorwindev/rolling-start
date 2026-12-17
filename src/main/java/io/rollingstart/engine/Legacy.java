@@ -83,7 +83,7 @@ public final class Legacy {
             races++;
             for(RaceEntry e : result.getEntries())
                 teamOf.put(e.driverId(), e.teamId());
-            result.winner().filter(w -> w.status().isClassified()).ifPresent(w -> wins.merge(w.teamId(), 1, Integer::sum));
+            result.raceWinner().ifPresent(w -> wins.merge(w.teamId(), 1, Integer::sum));
         }
         add(world, entries, year, Kind.TEAM_TITLE, table.teamChampion(), series, List.of(), 1, rules.teamTitle() * weight);
         Map<Long, List<Long>> champions = new LinkedHashMap<>();   // a shared car's crew is one title
@@ -103,7 +103,7 @@ public final class Legacy {
     }
 
     private static void add(World world, Map<Long, List<Entry>> entries, int year, Kind kind, long teamId, Series series, List<Long> drivers, int count, double points){
-        long organization = world.team(teamId).getOrganizationId();
+        long organization = world.team(teamId).getOrganizationId(year);
         world.owners().ofIn(organization, year).ifPresent(o -> entries.get(o.ownerId()).add(new Entry(year, organization, kind, teamId, series.getId(), List.copyOf(drivers), count, points)));
     }
 

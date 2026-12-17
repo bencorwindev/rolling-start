@@ -17,8 +17,8 @@ anywhere.
 - **Organization mode.** Found an organization and run it as its owner: sign drivers in
   a market played in rounds, pick your academy, hire race engineers, develop your cars
   and powertrains, and vote on your series' rules with the other owners. Leave any of it
-  to your staff. Sell up, start again, or hand over to your heirs, and be ranked by the
-  legacy you leave.
+  to your staff. Buy and sell single teams, sell up, start again, or hand over to your
+  heirs, and be ranked by the legacy you leave.
 - **Change it as you go.** Between seasons, rename series, teams and organizations
   (history keeps the old names), switch points systems, and change grid sizes, cars
   per team and race lengths. Add series, classes and tracks at any offseason.
@@ -27,7 +27,8 @@ anywhere.
   races see more retirements.
 - **Stages and playoffs.** Split races into stages with points at each one, and
   decide titles with elimination playoffs: field size, rounds, the final and
-  playoff points are all yours to set.
+  playoff points are all yours to set. Add sprint races with their own points and
+  reversed grids, and points for qualifying and for leading laps.
 - **Endurance.** Run several classes in one race, each with its own title, and
   share cars between two or three drivers who split the result. Single-seater
   drivers can take an endurance seat on the weekends their own series is off.
@@ -39,7 +40,8 @@ anywhere.
   a story page: key moments, laps led and a lap-by-lap position chart.
 - **Cars with parts.** Aerodynamics, chassis, reliability and a powertrain, built by the
   organization or bought from a rival; or make it a spec series, where everyone races
-  the same car. Electric series too.
+  the same car, and lock it so its teams can't vote it away. Electric and women-only
+  series too.
 - **Hidden ratings, real drama.** Every driver and car has ratings you never see.
   Races are decided by dice and skill, so some seasons are runaway titles and others
   go to the final round.
@@ -90,7 +92,7 @@ Download `rolling-start-<version>.jar` from this repository's **Releases** page.
 Open a terminal in the folder where you saved the jar and run:
 
 ```
-java -jar rolling-start-2.0.0.jar
+java -jar rolling-start-2.1.0.jar
 ```
 
 (Use the version number of the file you downloaded.)

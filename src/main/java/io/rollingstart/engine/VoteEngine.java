@@ -186,19 +186,25 @@ public final class VoteEngine {
         var rules = world.getRules().universe();
         for(int open = active; open < series.getMaxTeams() && applied < rules.maxExpansionsPerSeries(); open++)
             if(dice.chance(rules.expansionChance())){
-                Applicant applicant = applicant(world);
+                Applicant applicant = applicant(world, series);
                 world.votes().propose(series.getId(), Idea.of(Kind.NEW_TEAM), null, text(applicant), applicant);
                 applied++;
             }
     }
-    private Applicant applicant(World world){
+    // 2.1: sometimes an existing organization, under one of its teams' names (TeamGenerator.newTeamDetails)
+    private Applicant applicant(World world, Series series){
         Set<String> waiting = new LinkedHashSet<>();
-        world.votes().of(world.upcomingYear()).stream().filter(p -> p.applicant() != null).forEach(p -> waiting.add(p.applicant().name()));
+        Set<Long> busy = new java.util.HashSet<>();
+        world.votes().of(world.upcomingYear()).stream().filter(p -> p.applicant() != null).forEach(p -> {
+            waiting.add(p.applicant().name());
+            if(p.applicant().organizationId() != null)
+                busy.add(p.applicant().organizationId());
+        });
         TeamGenerator teams = new TeamGenerator(dice);
-        TeamGenerator.TeamDetails details = teams.randomDetails(world, names);
-        for(int tries = 0; tries < 20 && waiting.contains(details.name()); tries++)
+        TeamGenerator.TeamDetails details = teams.newTeamDetails(world, series.getId(), names, busy);
+        for(int tries = 0; tries < 20 && details.organizationId().isEmpty() && waiting.contains(details.name()); tries++)
             details = teams.randomDetails(world, names);
-        return new Applicant(details.name(), details.nationality(), null, details.newOrganizationName());
+        return new Applicant(details.name(), details.nationality(), details.organizationId().orElse(null), details.newOrganizationName());
     }
 
     private void calendarIdeas(World world, Series series){
@@ -475,7 +481,7 @@ public final class VoteEngine {
             case MORE_CARS -> series.getCarsPerTeam() < MOST_CARS;
             case FEWER_CARS -> series.getCarsPerTeam() > 1 && series.getPlayoffs().map(p -> p.qualifiers() < drivers(world, series) - world.activeTeamsIn(series.getId()).size() * series.getDriversPerCar()).orElse(true);
             case SAME_CARS -> !series.isSpec();
-            case OWN_CARS -> series.isSpec();
+            case OWN_CARS -> series.isSpec() && !series.isSpecLocked();
             case ELECTRIC -> !series.isSpec() && !series.isElectric();
             case COMBUSTION -> !series.isSpec() && series.isElectric();
             case TYRES -> series.getTyres().filter(t -> !t.supplier().equals(idea.supplier())).isPresent()
@@ -620,14 +626,17 @@ public final class VoteEngine {
     private static void changePoints(World world, Series series, String name, List<Integer> points, List<Integer> stagePoints){
         ScoringSystem now = world.scoringSystem(series.getScoringSystemId());
         ScoringSystem next = world.scoringSystems().stream().filter(s -> s.getRacePoints().equals(points) && s.getStagePoints().equals(stagePoints) && s.getPoleBonus() == now.getPoleBonus()
-                && s.getFastestLapBonus() == now.getFastestLapBonus() && s.getFastestLapCutoff() == now.getFastestLapCutoff()).findFirst()
-            .orElseGet(() -> world.addScoringSystem(name, points, now.getPoleBonus(), now.getFastestLapBonus(), now.getFastestLapCutoff(), stagePoints));
+                && s.getFastestLapBonus() == now.getFastestLapBonus() && s.getFastestLapCutoff() == now.getFastestLapCutoff()
+                && s.getQualifyingPoints().equals(now.getQualifyingPoints()) && s.getLedLapBonus() == now.getLedLapBonus() && s.getMostLapsLedBonus() == now.getMostLapsLedBonus()).findFirst()
+            .orElseGet(() -> world.addScoringSystem(name, points, now.getPoleBonus(), now.getFastestLapBonus(), now.getFastestLapCutoff(), stagePoints,
+                now.getQualifyingPoints(), now.getLedLapBonus(), now.getMostLapsLedBonus()));
         world.changeScoringSystem(series.getId(), next.getId());
     }
 
     private Team join(World world, long seriesId, Applicant a){
         TeamGenerator teams = new TeamGenerator(dice);
-        long organization = a.organizationId() != null ? a.organizationId()
+        long organization = a.organizationId() != null && world.organization(a.organizationId()).isActive() ? a.organizationId()
+            : a.organizationId() != null ? world.addOrganization(teams.randomDetails(world, names).newOrganizationName(), teams.managementStyle(world.getRules().generation()), TeamGenerator.startingBalance(world, seriesId)).getId()   // 2.1: it closed meanwhile
             : world.addOrganization(a.organizationName(), teams.managementStyle(world.getRules().generation()), TeamGenerator.startingBalance(world, seriesId)).getId();
         Team team = world.addPlayerTeam(a.name(), seriesId, organization, a.nationality(), teams.newTeamRating(world, seriesId), Specialties.roll(dice, world.getRules().progression()));
         world.votes().payEntryFee(team.getId());

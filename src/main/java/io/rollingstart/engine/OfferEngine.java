@@ -87,7 +87,7 @@ public final class OfferEngine {
     public static Optional<Team> reservePlace(World world, long driverId, long organizationId){
         int next = world.offerYear();
         return world.currentDeal(driverId, organizationId).filter(c -> c.getType() == ContractType.RESERVE).map(c -> world.team(c.getTeamId()))
-            .filter(t -> t.getStatus() == TeamStatus.ACTIVE && world.reserveContractOf(driverId, next, 1).isEmpty() && world.reservesOf(t.getId(), next, 1).size() < world.getRules().career().maxReservesPerTeam()
+            .filter(t -> t.getStatus() == TeamStatus.ACTIVE && world.openToGender(driverId, t.getSeriesId()) && world.reserveContractOf(driverId, next, 1).isEmpty() && world.reservesOf(t.getId(), next, 1).size() < world.getRules().career().maxReservesPerTeam()
                 && world.raceContractOf(driverId, next, 1).map(c -> world.reserveAllowed(t.getId(), c.getTeamId())).orElse(true));
     }
 

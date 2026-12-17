@@ -137,6 +137,13 @@ final class NewsViews {
                 item.drivers.add(BrowseViews.driverLink(world, c.getDriverId()));
                 item.teams.add(BrowseViews.teamLink(world, team.getId(), year));
             }
+        // 2.1: a series that became women only, and how many men lost their contracts there
+        Map<Long, Long> becameWomenOnly = world.seatContracts().stream()
+            .filter(c -> c.isTerminated() && c.getTerminatedSeason() == year && c.getEndReason().filter(r -> r == ContractEndReason.WOMEN_ONLY).isPresent())
+            .collect(java.util.stream.Collectors.groupingBy(c -> world.team(c.getTeamId()).getSeriesId(), java.util.TreeMap::new, java.util.stream.Collectors.mapping(SeatContract::getDriverId,
+                java.util.stream.Collectors.collectingAndThen(java.util.stream.Collectors.toSet(), ids -> (long) ids.size()))));
+        becameWomenOnly.forEach((seriesId, men) -> add(items, "preseason", 0, 5, "The " + world.series(seriesId).getName(year) + " is now women only; "
+            + (men == 1 ? "1 man loses his place" : men + " men lose their places")));
         // Champions defending with number 1
         for(CarNumber n : world.carNumbers())
             if(n.getSeason() == year && n.getNumber() == 1){
@@ -163,6 +170,15 @@ final class NewsViews {
         }
         if(quiet > 0)
             add(items, "preseason", 0, 4, plural(quiet, "other driver") + (quiet == 1 ? " retires" : " retire"));
+        // 2.1: teams that changed hands
+        for(io.rollingstart.TeamSale s : world.getTeamSales())
+            if(s.season() == year){
+                Item item = add(items, "preseason", 0, world.isPlayers(s.fromOrganizationId()) || world.isPlayers(s.toOrganizationId()) ? 3 : 5, world.organization(s.toOrganizationId()).getName(year) + " buys "
+                    + world.team(s.teamId()).getName(closed) + " from " + world.organization(s.fromOrganizationId()).getName(closed) + " for " + dollars(s.price()) + "; it races on in the "
+                    + world.series(world.team(s.teamId()).getSeriesId()).getName(year) + " as " + world.team(s.teamId()).getName(year)
+                    + (!world.organization(s.fromOrganizationId()).isActive() && world.organization(s.fromOrganizationId()).getInactiveSeason() == closed ? ", and " + world.organization(s.fromOrganizationId()).getName(closed) + " closes" : ""));
+                item.teams.add(BrowseViews.teamLink(world, s.teamId(), year));
+            }
         // Folds and new teams
         for(Team t : world.teams()){
             if(t.getStatus() == TeamStatus.FOLDED && t.getFoldedSeason() == closed){
@@ -228,7 +244,7 @@ final class NewsViews {
         List<io.rollingstart.Buyout> paid = world.getBuyouts().stream().filter(b -> b.season() == year).sorted(Comparator.comparingLong(io.rollingstart.Buyout::amount).reversed()).toList();
         for(int i = 0; i < paid.size(); i++){
             io.rollingstart.Buyout b = paid.get(i);
-            boolean players = world.isPlayers(world.team(b.fromTeamId()).getOrganizationId()) || world.isPlayers(world.team(b.toTeamId()).getOrganizationId());
+            boolean players = world.isPlayers(world.team(b.fromTeamId()).getOrganizationId(year)) || world.isPlayers(world.team(b.toTeamId()).getOrganizationId(year));
             if(i >= 3 && !players)
                 continue;
             Item item = add(items, "preseason", 0, players ? 5 : 7, world.team(b.toTeamId()).getName(year) + " pay " + world.team(b.fromTeamId()).getName(year) + " " + dollars(b.amount()) + " to buy out " + world.driver(b.driverId()).getName() + "'s contract");
@@ -261,17 +277,17 @@ final class NewsViews {
     private static void rounds(World world, Season season, Series series, List<Item> items){
         int year = season.getYear();
         List<RaceResult> results = world.resultsFor(year, series.getId());
-        ScoringSystem scoring = world.scoringSystem(series.getScoringSystemId());
-        int maxPerRace = scoring.pointsForPosition(1) + scoring.getPoleBonus() + scoring.getFastestLapBonus()
-            + (series.getStages() - 1) * (scoring.getStagePoints().isEmpty() ? 0 : scoring.stagePointsForPosition(1));
+        List<Integer> rounds = season.weekendsFor(series.getId());
+        int[] maxFrom = new int[rounds.size() + 1];   // 2.1: the most points the races from each one on can give (each can have its own scoring)
+        for(int k = rounds.size() - 1; k >= 0; k--)
+            maxFrom[k] = maxFrom[k + 1] + maxPoints(world, series, year, rounds.get(k));
         boolean hasPlayoffs = season.playoffsFor(series.getId()).isPresent();
-        int races = season.raceCount(series.getId());
         Map<Long, Integer> expectedOf = world.expectedPositions(year, series.getId());
 
         Map<Long, Integer> careerWins = new HashMap<>();
         for(RaceResult r : world.raceResults())
             if(r.getSeason() < year)
-                r.winner().filter(w -> w.status().isClassified()).ifPresent(w -> careerWins.merge(w.driverId(), 1, Integer::sum));
+                r.raceWinner().ifPresent(w -> careerWins.merge(w.driverId(), 1, Integer::sum));
         Set<Long> winners = new HashSet<>();
         boolean allDifferent = true;
         long streakDriver = -1;
@@ -283,7 +299,7 @@ final class NewsViews {
         for(int i = 0; i < results.size(); i++){
             RaceResult r = results.get(i);
             int round = r.getRound();
-            String track = world.raceName(r.getSeriesId(), r.getSeason(), r.getRound())   // "at the Indianapolis 500", or "at <track>"
+            String track = world.raceName(r.getSeriesId(), r.getSeason(), r.getRound()).filter(n -> !r.isSprint())   // "at the Indianapolis 500", or "at <track>"
                 .map(n -> n.regionMatches(true, 0, "the ", 0, 4) ? n : "the " + n).orElse(world.track(r.getTrackId()).getName(r.getSeason()));
             for(RaceEntry e : r.getEntries())
                 points.merge(e.driverId(), e.points(), Integer::sum);
@@ -291,6 +307,12 @@ final class NewsViews {
             if(winner.isEmpty())
                 continue;
             RaceEntry w = winner.get();
+            if(r.isSprint()){   // 2.1: a short item; sprint wins aren't race wins
+                Item item = add(items, "round", round, 7, world.driver(w.driverId()).getName() + " wins the sprint at " + track + " (" + name + ")");
+                link(item, world, w);
+                item.raceId = r.getId();
+                continue;
+            }
             Driver d = world.driver(w.driverId());
             int before = careerWins.getOrDefault(w.driverId(), 0) + winsEarlierThisSeason(world, year, w.driverId(), r);
             int grid = w.gridPosition().orElse(0), aboutRace = items.size();
@@ -317,10 +339,10 @@ final class NewsViews {
             if(streak >= 3)
                 link(add(items, "round", round, 5, d.getName() + " makes it " + streak + " wins in a row in the " + name), world, w);
             // Title clinched: the lead is out of reach with the races left
-            int left = races - (i + 1);
+            int left = (int) rounds.subList(i + 1, rounds.size()).stream().filter(x -> !season.isSprint(series.getId(), x)).count();
             if(!clinched && left > 0 && !hasPlayoffs){   // with playoffs, the title is decided in them
                 List<Map.Entry<Long, Integer>> table = points.entrySet().stream().sorted(Map.Entry.<Long, Integer>comparingByValue().reversed()).toList();
-                if(table.size() > 1 && table.get(0).getValue() - table.get(1).getValue() > left * maxPerRace){
+                if(table.size() > 1 && table.get(0).getValue() - table.get(1).getValue() > maxFrom[i + 1]){
                     clinched = true;
                     Driver leader = world.driver(table.get(0).getKey());
                     add(items, "round", round, 6, leader.getName() + " clinches the " + name + " title with " + plural(left, "race") + " to spare")
@@ -328,6 +350,14 @@ final class NewsViews {
                 }
             }
         }
+    }
+
+    // The most points one driver can score in a race: win, pole, fastest lap, qualifying, laps led and stages
+    private static int maxPoints(World world, Series series, int year, int round){
+        ScoringSystem scoring = world.scoringFor(series.getId(), year, round);
+        return scoring.pointsForPosition(1) + scoring.getPoleBonus() + scoring.getFastestLapBonus()
+            + scoring.qualifyingPointsForGrid(1) + scoring.getLedLapBonus() + scoring.getMostLapsLedBonus()
+            + world.stageEndLaps(series.getId(), year, round).size() * (scoring.getStagePoints().isEmpty() ? 0 : scoring.stagePointsForPosition(1));
     }
 
     // 1.4: a team's tenth win in a row, every fifth after it, and the race that ends the run
@@ -416,7 +446,7 @@ final class NewsViews {
     private static int winsEarlierThisSeason(World world, int year, long driverId, RaceResult upTo){
         int wins = 0;
         for(RaceResult r : world.raceResults())
-            if(r.getSeason() == year && r.getId() < upTo.getId() && r.winner().filter(w -> w.status().isClassified() && w.driverId() == driverId).isPresent())
+            if(r.getSeason() == year && r.getId() < upTo.getId() && r.raceWinner().filter(w -> w.driverId() == driverId).isPresent())
                 wins++;
         return wins;
     }
@@ -464,6 +494,7 @@ final class NewsViews {
         for(io.rollingstart.Organization o : world.organizations())
             renamed(o.getEarlierNames(), closed, o.getName(closed + 1), items, "", " is now ");
         for(Team t : world.teams())
+            if(t.getSales().stream().noneMatch(s -> s.season() == closed + 1))   // 2.1: sales say so themselves
             renamed(t.getEarlierNames(), closed, t.getName(closed + 1), items, "", " races on as ")
                 .ifPresent(item -> item.teams.add(BrowseViews.teamLink(world, t.getId(), closed + 1)));
     }

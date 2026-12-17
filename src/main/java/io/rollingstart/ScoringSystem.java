@@ -10,12 +10,20 @@ public class ScoringSystem {
     private final int fastestLapBonus;
     private final int fastestLapCutoff;
     private final List<Integer> stagePoints;   // by position at each stage's end (before the finish); empty for none
+    private final List<Integer> qualifyingPoints;   // 2.1: by grid position, as IMSA's; empty for none
+    private final int ledLapBonus;                  // 2.1: for leading at least one lap
+    private final int mostLapsLedBonus;             // 2.1: for leading the most laps (everyone tied for it)
 
     ScoringSystem(long id, String name, List<Integer> racePoints, int poleBonus, int fastestLapBonus, int fastestLapCutoff) {
         this(id, name, racePoints, poleBonus, fastestLapBonus, fastestLapCutoff, List.of());
     }
 
     ScoringSystem(long id, String name, List<Integer> racePoints, int poleBonus, int fastestLapBonus, int fastestLapCutoff, List<Integer> stagePoints) {
+        this(id, name, racePoints, poleBonus, fastestLapBonus, fastestLapCutoff, stagePoints, List.of(), 0, 0);
+    }
+
+    ScoringSystem(long id, String name, List<Integer> racePoints, int poleBonus, int fastestLapBonus, int fastestLapCutoff, List<Integer> stagePoints,
+                  List<Integer> qualifyingPoints, int ledLapBonus, int mostLapsLedBonus) {
         this.id = id;
         if(name == null || name.isEmpty()) {
             throw new IllegalArgumentException("Name cannot be null or empty");
@@ -63,6 +71,51 @@ public class ScoringSystem {
                 throw new IllegalArgumentException("Stage points must be in descending order");
         }
         this.stagePoints = List.copyOf(stagePoints);
+        this.qualifyingPoints = descending(qualifyingPoints, "Qualifying points");
+        if(ledLapBonus < 0 || mostLapsLedBonus < 0)
+            throw new IllegalArgumentException("Laps led bonuses cannot be negative");
+        this.ledLapBonus = ledLapBonus;
+        this.mostLapsLedBonus = mostLapsLedBonus;
+    }
+
+    private static List<Integer> descending(List<Integer> points, String what){
+        if(points == null)
+            throw new IllegalArgumentException(what + " must not be null");
+        for(int p = 0; p < points.size(); p++){
+            Integer value = points.get(p);
+            if(value == null || value < 0)
+                throw new IllegalArgumentException(what + " cannot be null or negative");
+            if(p > 0 && value > points.get(p - 1))
+                throw new IllegalArgumentException(what + " must be in descending order");
+        }
+        return List.copyOf(points);
+    }
+
+    // 2.1
+    public List<Integer> getQualifyingPoints(){
+        return qualifyingPoints;
+    }
+    public int qualifyingPointsForGrid(int gridPosition){
+        if(gridPosition < 1)
+            throw new IllegalArgumentException("Grid position must be greater than 0");
+        return gridPosition > qualifyingPoints.size() ? 0 : qualifyingPoints.get(gridPosition - 1);
+    }
+    public int getLedLapBonus(){
+        return ledLapBonus;
+    }
+    public int getMostLapsLedBonus(){
+        return mostLapsLedBonus;
+    }
+    public boolean countsLapsLed(){
+        return ledLapBonus > 0 || mostLapsLedBonus > 0;
+    }
+    // A car's points beyond its finishing position, pole, fastest lap and stages: qualifying and laps led
+    public int extraPoints(java.util.OptionalInt gridPosition, java.util.OptionalInt lapsLed, int mostLapsLed){
+        int points = gridPosition.isPresent() ? qualifyingPointsForGrid(gridPosition.getAsInt()) : 0;
+        int led = lapsLed.orElse(0);
+        if(led > 0)
+            points += ledLapBonus + (led == mostLapsLed ? mostLapsLedBonus : 0);
+        return points;
     }
 
     public List<Integer> getStagePoints(){
@@ -132,7 +185,8 @@ public class ScoringSystem {
             }
             racePointsStr.append(racePoints.get(i));
         }
-        return name + ": " + racePointsStr + ", pole +" + poleBonus + ", fastest lap +" + fastestLapBonus + " (cutoff: " + fastestLapCutoff + ")";
+        return name + ": " + racePointsStr + ", pole +" + poleBonus + ", fastest lap +" + fastestLapBonus + " (cutoff: " + fastestLapCutoff + ")"
+            + (qualifyingPoints.isEmpty() ? "" : ", qualifying " + qualifyingPoints) + (countsLapsLed() ? ", led a lap +" + ledLapBonus + ", most laps led +" + mostLapsLedBonus : "");
     }
 
     @Override

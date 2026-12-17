@@ -38,6 +38,7 @@ RELATED = {
     "NZL": ["AUS", "GBR"], "PRT": ["BRA"], "QAT": ["SAU", "ARE", "BHR", "KWT", "OMN"] + ARABIC, "RUS": ["AZE"],
     "SAU": ["ARE", "QAT", "BHR", "KWT", "OMN"] + ARABIC + ["MAR"], "SGP": ["CHN", "MYS", "IND"], "ZAF": ["GBR", "NLD"], "KOR": ["PRK"],
     "ESP": ["MEX", "ARG"], "SWE": ["DNK", "FIN"], "CHE": ["DEU", "FRA", "ITA"], "TUR": ["AZE"],
+    "POL": ["DEU"], "SMR": ["ITA"],   # 2.1
     "GBR": ["AUS", "NZL", "USA"], "ARE": ["SAU", "QAT", "BHR", "KWT", "OMN"] + ARABIC, "USA": ["CAN", "GBR"],
 }
 

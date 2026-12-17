@@ -16,6 +16,7 @@ import io.rollingstart.engine.OwnerEngine;
 import io.rollingstart.engine.PlayerEngine;
 import io.rollingstart.engine.Succession;
 import io.rollingstart.engine.TeamGenerator;
+import io.rollingstart.engine.TeamMarket;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -146,17 +147,19 @@ final class PlayerViews {
                 return row;
             }).toList());
         boolean pause = world.phase() == World.Phase.OFFSEASON && world.offseasonStep() == 4 && !world.newTeamsPlanned();
-        view.put("buyouts", world.getBuyouts().stream().filter(b -> world.team(b.fromTeamId()).getOrganizationId() == o.getId() || world.team(b.toTeamId()).getOrganizationId() == o.getId()).map(b -> {
+        view.put("buyouts", world.getBuyouts().stream().filter(b -> world.team(b.fromTeamId()).getOrganizationId(b.season()) == o.getId() || world.team(b.toTeamId()).getOrganizationId(b.season()) == o.getId()).map(b -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("season", b.season());
             row.put("driver", BrowseViews.driverLink(world, b.driverId()));
             row.put("from", BrowseViews.teamLink(world, b.fromTeamId()));
             row.put("to", BrowseViews.teamLink(world, b.toTeamId()));
-            row.put("amount", world.team(b.fromTeamId()).getOrganizationId() == o.getId() ? b.amount() : -b.amount());
+            row.put("amount", world.team(b.fromTeamId()).getOrganizationId(b.season()) == o.getId() ? b.amount() : -b.amount());
             return row;
         }).toList());
         view.put("balance", o.getBalance());
         view.put("cutsBelow", -world.organizationDebtThreshold(o.getId()));
+        if(pause)
+            view.put("trade", trade(world, o));   // 2.1
         view.put("atPause", pause);   // money can move and the style can change now
         view.put("mostOut", pause ? world.owners().mostOut(o.getId()) : 0);
         int year = BrowseViews.currentYear(world), round = BrowseViews.currentRound(world);
@@ -175,6 +178,39 @@ final class PlayerViews {
         }
         view.put("teams", teams);
         view.put("academy", world.academyMembers(o.getId(), year).stream().map(d -> driver(world, d)).toList());
+        return view;
+    }
+
+    // 2.1: the teams the player could sell, with what somebody would pay, and those they could buy
+    private static Map<String, Object> trade(World world, Organization own){
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("selling", world.activeTeamsOf(own.getId()).stream().map(t -> {
+            Map<String, Object> row = new LinkedHashMap<>(BrowseViews.teamLink(world, t.getId()));
+            row.put("series", world.series(t.getSeriesId()).getName());
+            row.put("whyNot", TeamMarket.whyNotSell(world, t).orElse(null));
+            row.put("flagChangeable", world.whyNotChangeTeamNationality(t.getId()).isEmpty());   // bought this offseason
+            TeamMarket.bidder(world, t).ifPresent(b -> {
+                row.put("price", b.price());
+                row.put("buyer", b.organizationId() == null ? null : BrowseViews.orgLink(world, b.organizationId()));
+            });
+            return row;
+        }).toList());
+        view.put("buying", TeamMarket.asking(world).stream().map(a -> {
+            Team t = world.team(a.teamId());
+            Map<String, Object> row = new LinkedHashMap<>(BrowseViews.teamLink(world, a.teamId()));
+            row.put("seriesId", t.getSeriesId());
+            row.put("series", world.series(t.getSeriesId()).getName());
+            row.put("tier", world.series(t.getSeriesId()).getTier());
+            row.put("owner", BrowseViews.orgLink(world, t.getOrganizationId()));
+            row.put("position", position(world, t));
+            row.put("drivers", world.raceDriversOf(t.getId(), BrowseViews.currentYear(world), BrowseViews.currentRound(world)).stream().map(d -> driver(world, d)).toList());
+            row.put("net", world.financesFor(t.getOrganizationId(), world.upcomingYear() - 1).flatMap(f -> f.teams().stream().filter(x -> x.teamId() == t.getId()).findFirst()).map(x -> x.net()).orElse(null));
+            row.put("price", a.price());
+            row.put("inDebt", a.inDebt());
+            row.put("last", a.last());
+            row.put("affordable", a.price() <= own.getBalance());
+            return row;
+        }).toList());
         return view;
     }
 

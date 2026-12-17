@@ -36,6 +36,8 @@ public final class HallOfFame {
         HallOfFameRules rules = world.getRules().hallOfFame();
         Map<Long, NavigableMap<Integer, Double>> points = new HashMap<>();
         for(RaceResult result : world.raceResults()){
+            if(result.isSprint())
+                continue;   // 2.1: wins, podiums, poles and fastest laps of races
             double weight = weight(world, result.getSeriesId());
             for(RaceEntry e : result.getEntries()){
                 double earned = 0;

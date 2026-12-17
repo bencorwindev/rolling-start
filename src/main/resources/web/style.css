@@ -113,6 +113,9 @@ td.pts { font: 700 1.05rem var(--display); }
 .gain.down { color: var(--accent); }
 .tag { display: inline-block; font: 600 .75rem/1.6 var(--display); letter-spacing: .08em; text-transform: uppercase; padding: 0 6px; border-radius: 3px; border: 1px solid currentColor; margin-left: 6px; }
 .tag.purple { color: var(--purple); }
+.tag.next { color: var(--accent); }
+tr.next td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+tr.done td { opacity: .7; }
 tr.cut td { border-top: 2px dashed var(--accent); }
 .tag.road { color: var(--road); }
 .tag.street { color: var(--street); }
@@ -146,6 +149,8 @@ tr.cut td { border-top: 2px dashed var(--accent); }
 .cal-row { display: flex; gap: 8px; align-items: center; background: var(--panel-2); border-radius: 4px; padding: 4px 4px 4px 10px; }
 .cal-row span { flex: 1; }
 .cal-row .race-length { flex: 0 0 auto; display: flex; gap: 4px; }
+.sprint-row { margin: 2px 0 0 2.5em; background: transparent; border: 1px dashed var(--panel-2); }   /* 2.1 */
+.sprint-row span { flex: 0 0 auto; }
 .cal-row label.guest { flex: 0 0 auto; font-size: .8rem; color: var(--muted); }
 .cal-row input.race-name { flex: 0 1 14em; min-width: 8em; }
 .weekends { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }

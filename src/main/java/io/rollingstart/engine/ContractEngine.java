@@ -54,6 +54,10 @@ public final class ContractEngine {
                     && world.isBarred(contract.getDriverId(), world.team(contract.getTeamId()).getSeriesId()))
                 world.terminateContract(contract.getId(), ContractEndReason.BARRED_CHAMPION);
 
+        for(SeatContract contract : List.copyOf(world.seatContracts()))   // 2.1: men in a series that's become women only
+            if(coversNextSeason(contract, upcoming) && !world.openToGender(contract.getDriverId(), world.team(contract.getTeamId()).getSeriesId()))
+                world.terminateContract(contract.getId(), ContractEndReason.WOMEN_ONLY);
+
         for(AcademyContract place : List.copyOf(world.academyContracts())){
             if(place.hasExited() || place.getJoinedSeason() > closed)
                 continue;
@@ -106,6 +110,8 @@ public final class ContractEngine {
             if(type == ContractType.ENDURANCE)
                 continue;   // endurance seats are signed afresh in the secondary market each year
             if(driver.getStatus() == DriverStatus.RETIRED || team.getStatus() != TeamStatus.ACTIVE)
+                continue;
+            if(!world.openToGender(driver.getId(), team.getSeriesId()))
                 continue;
             if(type == ContractType.RACE && (world.isBarred(driver.getId(), team.getSeriesId()) || !world.mayRaceIn(driver.getId(), team.getSeriesId())))
                 continue;

@@ -31,33 +31,51 @@ public final class RookieGenerator {
     public List<Driver> generate(World world){
         if(world.phase() != World.Phase.OFFSEASON)
             throw new IllegalStateException("Rookies arrive in the offseason");
-        int count = rookiesNeeded(world);
+        int count = rookiesNeeded(world), women = womenNeeded(world);   // 2.1: women for the women-only series come first
         List<Driver> rookies = new ArrayList<>();
         for(int i = 0; i < count; i++)
-            rookies.add(rookie(world));
+            rookies.add(i < women ? woman(world) : rookie(world));
         return List.copyOf(rookies);
     }
 
+    // 2.1: for women-only series: their open seats, plus a few, less the women free to take one
+    static int womenNeeded(World world){
+        int seats = openSeats(world, true);
+        return seats == 0 ? 0 : Math.max(0, seats + Math.max(SPARE_WOMEN, seats / 4) - eligible(world, true));
+    }
+    static final int SPARE_WOMEN = 2;
+
     public static int rookiesNeeded(World world){
+        int women = womenNeeded(world), womensSeats = openSeats(world, true);
+        // The free women a women-only series needs aren't there for the others
+        int spokenFor = womensSeats == 0 ? 0 : Math.min(womensSeats, eligible(world, true));
+        int others = openSeats(world, false) - Math.max(0, eligible(world, false) - spokenFor) + world.getRules().generation().rookieBuffer();
+        return Math.max(world.getRules().career().minRookies(), women + (womensSeats == 0 ? others : Math.max(0, others)));
+    }
+
+    private static int openSeats(World world, boolean womenOnly){
+        return world.teams().stream().filter(t -> t.getStatus() == TeamStatus.ACTIVE && world.series(t.getSeriesId()).isWomenOnly() == womenOnly).mapToInt(t -> open(world, t)).sum();
+    }
+    private static int open(World world, Team team){
+        return world.series(team.getSeriesId()).seatsPerTeam() - world.raceDriversOf(team.getId(), world.upcomingYear(), 1).size();
+    }
+
+    // Free agents who could take a seat in every series with room (only women-only ones, or only the
+    // others): not barred, and not kept from dropping down a pyramid (1.2), so the grids always fill
+    private static int eligible(World world, boolean womenOnly){
         int year = world.upcomingYear();
-        int openSeats = 0;
         java.util.Set<Long> seriesWithRoom = new java.util.HashSet<>();
         for(Team team : world.teams())
-            if(team.getStatus() == TeamStatus.ACTIVE){
-                int open = world.series(team.getSeriesId()).seatsPerTeam() - world.raceDriversOf(team.getId(), year, 1).size();
-                openSeats += open;
-                if(open > 0)
-                    seriesWithRoom.add(team.getSeriesId());
-            }
-        // A free agent counts only if they could take a seat in every series with room: not
-        // barred, and not kept from dropping down a pyramid (1.2), so the grids always fill
+            if(team.getStatus() == TeamStatus.ACTIVE && world.series(team.getSeriesId()).isWomenOnly() == womenOnly && open(world, team) > 0)
+                seriesWithRoom.add(team.getSeriesId());
         int eligible = 0;
         for(Driver driver : world.drivers())
             if(driver.getStatus() != DriverStatus.RETIRED && world.raceContractOf(driver.getId(), year, 1).isEmpty()
+                    && (!womenOnly || driver.getGender() == Gender.FEMALE)
                     && world.absenceCovering(driver.getId(), year, 1).isEmpty() && !isBarredAnywhere(world, driver.getId())
                     && seriesWithRoom.stream().allMatch(s -> world.mayRaceIn(driver.getId(), s)))
                 eligible++;
-        return Math.max(world.getRules().career().minRookies(), openSeats - eligible + world.getRules().generation().rookieBuffer());
+        return eligible;
     }
 
     private static boolean isBarredAnywhere(World world, long driverId){
@@ -69,13 +87,22 @@ public final class RookieGenerator {
         return newDriver(world, rules.rookieMinAge() + Weighted.pick(dice, rules.rookieAgeWeights()), false);
     }
 
+    // 2.1: a rookie who's a woman whatever the share of women is
+    Driver woman(World world){
+        GenerationRules rules = world.getRules().generation();
+        return newDriver(world, rules.rookieMinAge() + Weighted.pick(dice, rules.rookieAgeWeights()), false, true);
+    }
+
     // A generated driver of the given age, rated as a rookie of rookieRatingAge would be: a
     // younger rookie less the progression bands' expected changes up to that age; an older,
     // experienced one (starting field) plus the expected changes since it
     Driver newDriver(World world, int age, boolean experienced){
+        return newDriver(world, age, experienced, false);
+    }
+    Driver newDriver(World world, int age, boolean experienced, boolean woman){
         GenerationRules rules = world.getRules().generation();
         Nationality nationality = nationality(world, rules);
-        boolean female = rules.femaleShare() > 0 && dice.chance(rules.femaleShare());
+        boolean female = woman || rules.femaleShare() > 0 && dice.chance(rules.femaleShare());
         return rolled(world, () -> names.name(nationality, female, dice), nationality, female ? Gender.FEMALE : Gender.MALE, age, experienced);
     }
 

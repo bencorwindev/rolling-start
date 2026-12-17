@@ -187,6 +187,13 @@ public final class Owners {
         transfers.add(new OwnerTransfer(world.upcomingYear() - 1, organizationId, owner.getId(), amount));
     }
 
+    // 2.1: an owner who sold their last team keeps what the organization has left
+    void cashOut(long organizationId){
+        long left = world.organization(organizationId).getBalance();
+        if(left > 0)
+            currentOf(organizationId).ifPresent(now -> move(owner(now.ownerId()), organizationId, -left));
+    }
+
     // The organization's last team is gone
     void organizationClosed(long organizationId, int closed){
         currentOf(organizationId).ifPresent(now -> ownerships.put(now.id(),

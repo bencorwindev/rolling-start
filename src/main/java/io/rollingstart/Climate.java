@@ -10,10 +10,10 @@ final class Climate {
             case MAR, AZE -> 0.06;
             case ESP, MCO -> 0.08;
             case AUS, IND, MEX, TUR -> 0.10;
-            case ITA, PRT, USA, ZAF -> 0.12;
+            case ITA, PRT, SMR, USA, ZAF -> 0.12;
             case ARG, CHN, HUN -> 0.15;
             case CAN, FRA, RUS, SWE -> 0.18;
-            case AUT, CHE, DEU, DNK, FIN, KOR -> 0.20;
+            case AUT, CHE, DEU, DNK, FIN, KOR, POL -> 0.20;
             case NLD, NZL -> 0.22;
             case BEL, BRA, GBR, JPN -> 0.25;
             case MYS, SGP -> 0.30;

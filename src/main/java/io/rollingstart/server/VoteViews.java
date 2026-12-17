@@ -152,14 +152,14 @@ final class VoteViews {
         for(Proposal p : world.votes().of(year)){
             if(p.status() == Proposal.Status.OPEN || p.status() == Proposal.Status.DROPPED || p.passed() && p.idea().kind() == Kind.NEW_TEAM)
                 continue;
-            boolean players = own != null && world.teams().stream().anyMatch(t -> t.getOrganizationId() == own && t.getSeriesId() == p.seriesId());
+            boolean players = own != null && world.teams().stream().anyMatch(t -> t.getOrganizationId(year) == own && t.getSeriesId() == p.seriesId());
             if(!p.passed() && !players)
                 continue;
             String score = " (" + p.votesFor() + "–" + (p.votes() - p.votesFor()) + ")";
             stories.add(new Story(world.series(p.seriesId()).getName(year) + " teams " + (p.passed() ? "vote for: " : "turn down: ") + p.text() + score, null, players));
         }
         for(VoteBook.EntryFee f : world.votes().fees())
-            if(f.season() == year && own != null && world.team(f.teamId()).getOrganizationId() == own)
+            if(f.season() == year && own != null && world.team(f.teamId()).getOrganizationId(year) == own)
                 stories.add(new Story(world.team(f.teamId()).getName(year) + " pay " + NewsViews.dollars(f.total()) + " to join the " + world.series(f.seriesId()).getName(year), f.teamId(), true));
         return stories;
     }

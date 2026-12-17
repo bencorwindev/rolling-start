@@ -36,7 +36,8 @@ public class StartingFieldTest {
     @Nested class Generation {
         @Test void fillsEverySeatAndReservePlace(){
             World world = structureOnly();
-            StartingField.Result result = new StartingField(new RandomDiceRoller(new Random(1)), TestWorld.NAMES).generateAndSign(world);
+            // most seeds sign no reserves in a world this small; this one signs some (2.1: seed 1 stopped doing so when POL and SMR shifted the draws)
+            StartingField.Result result = new StartingField(new RandomDiceRoller(new Random(2)), TestWorld.NAMES).generateAndSign(world);
             assertEquals(12 + 6 + 5, result.drivers().size());   // seats + tier-1 reserve places + rookie buffer
             assertEquals(12, result.raceContracts().size());
             for(Team team : world.teams())

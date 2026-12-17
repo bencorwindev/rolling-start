@@ -81,6 +81,8 @@ public final class Dynasties {
         for(Season season : world.seasons().stream().sorted(Comparator.comparingInt(Season::getYear)).toList()){
             latest = season.getYear();
             for(RaceResult r : world.resultsFor(season.getYear(), series.getId())){
+                if(r.isSprint())
+                    continue;   // 2.1: runs of race wins
                 long winner = r.winner().filter(w -> w.status().isClassified()).map(RaceEntry::teamId).orElse(-1L);
                 if(winner != holder){
                     if(wins.size() >= WINS)

@@ -24,10 +24,12 @@ public enum Nationality {
     MCO("Monaco"),
     NLD("Netherlands"),
     NZL("New Zealand"),
+    POL("Poland"),        // 2.1
     PRT("Portugal"),
     QAT("Qatar"),
     RUS("Russia"),
     SAU("Saudi Arabia"),
+    SMR("San Marino"),    // 2.1
     SGP("Singapore"),
     ZAF("South Africa"),
     KOR("South Korea"),

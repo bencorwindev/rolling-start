@@ -41,7 +41,7 @@ public final class RookieClasses {
         for(RaceResult r : world.raceResults()){
             boolean top = world.series(r.getSeriesId()).isTopTier();
             for(RaceEntry e : r.getEntries()){
-                stats.merge(e.driverId(), CareerStats.NONE.plus(e), CareerStats::plus);
+                stats.merge(e.driverId(), CareerStats.NONE.plus(e, r.isSprint()), CareerStats::plus);
                 if(top)
                     topTier.add(e.driverId());
             }

@@ -46,7 +46,24 @@ public record RaceEntry(
         int stagePoints,
         int car,
         java.util.List<Stint> stints,           // 2.0: in races with pit stops, else empty
-        java.util.List<Integer> restartRolls) { // 2.0: one for each restart, for a car that ran the whole race
+        java.util.List<Integer> restartRolls,   // 2.0: one for each restart, for a car that ran the whole race
+        OptionalInt lapsLed) {                  // 2.1: laps led, in a race whose scoring counts them, else empty
+
+    // An entry in a race that doesn't count laps led
+    public RaceEntry(long driverId, long teamId, double driverRating, double driverTrackAdjustment, double teamRating, double teamTrackAdjustment,
+                     int qualifyingRoll, double qualifyingScore, OptionalInt gridPosition, OptionalInt raceRoll, OptionalDouble gridBonusPercent,
+                     OptionalDouble raceScore, OptionalInt lapsCompleted, OptionalLong raceTimeMillis, FinishStatus status, OptionalInt position,
+                     int points, boolean pole, boolean fastestLap, java.util.List<Integer> stageRolls, java.util.List<Integer> stagePositions, int stagePoints, int car, java.util.List<Stint> stints,
+                     java.util.List<Integer> restartRolls){
+        this(driverId, teamId, driverRating, driverTrackAdjustment, teamRating, teamTrackAdjustment, qualifyingRoll, qualifyingScore, gridPosition,
+            raceRoll, gridBonusPercent, raceScore, lapsCompleted, raceTimeMillis, status, position, points, pole, fastestLap, stageRolls, stagePositions, stagePoints, car, stints, restartRolls, OptionalInt.empty());
+    }
+
+    // The same entry with its laps led and points
+    public RaceEntry withLapsLed(OptionalInt led, int newPoints){
+        return new RaceEntry(driverId, teamId, driverRating, driverTrackAdjustment, teamRating, teamTrackAdjustment, qualifyingRoll, qualifyingScore, gridPosition,
+            raceRoll, gridBonusPercent, raceScore, lapsCompleted, raceTimeMillis, status, position, newPoints, pole, fastestLap, stageRolls, stagePositions, stagePoints, car, stints, restartRolls, led);
+    }
 
     // An entry in a race without restarts
     public RaceEntry(long driverId, long teamId, double driverRating, double driverTrackAdjustment, double teamRating, double teamTrackAdjustment,
@@ -164,14 +181,19 @@ public record RaceEntry(
         if(restartRolls == null || restartRolls.stream().anyMatch(java.util.Objects::isNull))
             throw new IllegalArgumentException("Restart rolls must not be null");
         restartRolls = java.util.List.copyOf(restartRolls);
+        if(lapsLed == null)
+            throw new IllegalArgumentException("Laps led must not be null; use empty() for none");
+        if(lapsLed.isPresent() && (lapsLed.getAsInt() < 0 || lapsCompleted.isEmpty() || lapsLed.getAsInt() > lapsCompleted.getAsInt()))
+            throw new IllegalArgumentException("Laps led must be between 0 and the laps completed, for a driver who raced");
         if(stagePoints < 0)
             throw new IllegalArgumentException("Stage points must not be negative");
         if(car < 0)
             throw new IllegalArgumentException("Car must not be negative");
         if(points < stagePoints)
             throw new IllegalArgumentException("Points include the stage points");
-        if(points > stagePoints && !status.isClassified() && !pole)
-            throw new IllegalArgumentException("Only classified drivers or the pole sitter can score points");
+        // 2.1: a starter keeps its qualifying points (IMSA) whatever happens in the race; World checks the exact sum
+        if(points > stagePoints && !status.isClassified() && !pole && gridPosition.isEmpty())
+            throw new IllegalArgumentException("Only classified drivers, starters with qualifying points or the pole sitter can score points");
         if(fastestLap && !status.isEligibleForFastestLap())
             throw new IllegalArgumentException(status.getDisplayName() + " is not eligible for fastest lap");
     }

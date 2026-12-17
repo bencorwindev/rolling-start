@@ -107,7 +107,7 @@ final class PreviewViews {
             .map(t -> BrowseViews.teamLink(world, t.getId(), year - 1)).toList());
         Set<Long> tracks = new LinkedHashSet<>(season.calendarFor(series.getId()));
         Set<Long> oldTracks = before.filter(s -> s.getCalendars().containsKey(series.getId())).map(s -> (Set<Long>) new LinkedHashSet<>(s.calendarFor(series.getId()))).orElse(Set.of());
-        view.put("races", season.raceCount(series.getId()));
+        view.put("races", season.mainRaceCount(series.getId()));   // 2.1: sprints aside
         view.put("newTracks", oldTracks.isEmpty() ? List.of() : tracks.stream().filter(t -> !oldTracks.contains(t)).map(t -> trackLink(world, t, year)).toList());
         view.put("goneTracks", oldTracks.stream().filter(t -> !tracks.contains(t)).map(t -> trackLink(world, t, year - 1)).toList());
         view.put("watch", watch(world, year, series, now, form));

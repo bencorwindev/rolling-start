@@ -26,6 +26,8 @@ public class RaceResult {
     private final List<Integer> stageEndLaps;   // the lap each stage before the finish ends on; empty without stages
     private final List<RaceEntry> entries;
     private final RaceConditions conditions;   // 2.0
+    private final boolean sprint;              // 2.1: a sprint (see RaceFormat); its wins, podiums and poles count apart
+    private final int reversedGrid;            // 2.1: a sprint's top qualifiers start in reverse order
 
     RaceResult(long id, int season, int round, long seriesId, long trackId, long scoringSystemId, int totalLaps, List<RaceEntry> entries){
         this(id, season, round, seriesId, trackId, scoringSystemId, totalLaps, List.of(), entries);
@@ -36,6 +38,15 @@ public class RaceResult {
     }
 
     RaceResult(long id, int season, int round, long seriesId, long trackId, long scoringSystemId, int totalLaps, List<Integer> stageEndLaps, List<RaceEntry> entries, RaceConditions conditions){
+        this(id, season, round, seriesId, trackId, scoringSystemId, totalLaps, stageEndLaps, entries, conditions, false, 0);
+    }
+
+    RaceResult(long id, int season, int round, long seriesId, long trackId, long scoringSystemId, int totalLaps, List<Integer> stageEndLaps, List<RaceEntry> entries, RaceConditions conditions,
+               boolean sprint, int reversedGrid){
+        if(reversedGrid < 0 || (reversedGrid > 0 && !sprint))
+            throw new IllegalArgumentException("Only a sprint's grid can be reversed");
+        this.sprint = sprint;
+        this.reversedGrid = reversedGrid;
         this.conditions = conditions == null ? RaceConditions.CLEAR : conditions;
         if(!this.conditions.fits(totalLaps))
             throw new IllegalArgumentException("The weather and safety cars must fall within the race");
@@ -168,19 +179,39 @@ public class RaceResult {
         }
     }
 
+    public boolean isSprint(){
+        return sprint;
+    }
+    public int getReversedGrid(){
+        return reversedGrid;
+    }
+
+    // The grid place for each qualifying place (1-based): the same, except that a reversed grid
+    // turns the first min(reversedGrid, starters) round
+    public static int gridFor(int qualifyingPlace, int reversedGrid, int starters){
+        int reversed = Math.min(reversedGrid, starters);
+        return qualifyingPlace <= reversed ? reversed + 1 - qualifyingPlace : qualifyingPlace;
+    }
+
     // Grid positions of everyone who qualified run 1 to M once each, in qualifying score order
+    // (2.1: with a reversed grid, the order from qualifying is what's reversed)
     private void checkGrid(){
         List<RaceEntry> qualified = new ArrayList<>();
         for(RaceEntry entry : carLeads())
             if(entry.gridPosition().isPresent())
                 qualified.add(entry);
         qualified.sort((a, b) -> Integer.compare(a.gridPosition().getAsInt(), b.gridPosition().getAsInt()));
-        for(int i = 0; i < qualified.size(); i++){
+        for(int i = 0; i < qualified.size(); i++)
             if(qualified.get(i).gridPosition().getAsInt() != i + 1)
                 throw new IllegalArgumentException("Grid positions must run from 1 without gaps or repeats");
-            if(i > 0 && qualified.get(i).qualifyingScore() > qualified.get(i - 1).qualifyingScore())
-                throw new IllegalArgumentException("Grid must be in qualifying score order");
+        RaceEntry[] byQualifying = new RaceEntry[qualified.size()];
+        for(RaceEntry e : qualified){
+            int place = e.gridPosition().getAsInt();   // gridFor is its own inverse
+            byQualifying[gridFor(place, reversedGrid, qualified.size()) - 1] = e;
         }
+        for(int i = 1; i < byQualifying.length; i++)
+            if(byQualifying[i].qualifyingScore() > byQualifying[i - 1].qualifyingScore())
+                throw new IllegalArgumentException("Grid must be in qualifying score order" + (reversedGrid > 0 ? ", its top " + reversedGrid + " reversed" : ""));
     }
 
     private void checkFastestLap(){
@@ -262,6 +293,11 @@ public class RaceResult {
     public Optional<RaceEntry> winner(){
         RaceEntry first = entries.get(0);
         return first.status().isClassified() ? Optional.of(first) : Optional.empty();
+    }
+
+    // 2.1: the winner of a race that isn't a sprint; sprint wins count apart
+    public Optional<RaceEntry> raceWinner(){
+        return sprint ? Optional.empty() : winner();
     }
 
     @Override

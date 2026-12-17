@@ -28,7 +28,7 @@ final class RecordViews {
     static final int WIN_RATE_MIN_STARTS = 50;   // starts needed for the win percentage board
 
     private static final class Tally {
-        int titles, wins, podiums, poles, fastestLaps, starts, points, stageWins, hatTricks, oneTwos, driverTitles;
+        int titles, wins, podiums, poles, fastestLaps, starts, points, stageWins, hatTricks, oneTwos, driverTitles, lapsLed, sprintWins;
         final Set<Integer> seasons = new HashSet<>();
         final Set<Long> teams = new HashSet<>();
     }
@@ -64,6 +64,17 @@ final class RecordViews {
             List<RaceEntry> cars = result.carLeads();
             Set<RaceEntry> leads = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
             leads.addAll(cars);
+            if(result.isSprint()){   // 2.1: a sprint adds its points, laps led and sprint wins; the rest is races'
+                for(RaceEntry e : result.getEntries()){
+                    Tally d = drivers.computeIfAbsent(e.driverId(), k -> new Tally());
+                    Tally t = leads.contains(e) ? teams.computeIfAbsent(e.teamId(), k -> new Tally()) : new Tally();
+                    boolean won = e.status().isClassified() && e.position().orElse(0) == 1;
+                    d.points += e.points(); t.points += e.points();
+                    d.lapsLed += e.lapsLed().orElse(0); t.lapsLed += e.lapsLed().orElse(0);
+                    if(won){ d.sprintWins++; t.sprintWins++; }
+                }
+                continue;
+            }
             for(RaceEntry e : result.getEntries()){
                 boolean started = e.status() != io.rollingstart.FinishStatus.DNQ && e.status() != io.rollingstart.FinishStatus.DNS;
                 boolean classified = e.status().isClassified();
@@ -86,6 +97,8 @@ final class RecordViews {
                     d.hatTricks++;
                 d.stageWins += e.stageWins();
                 t.stageWins += e.stageWins();
+                d.lapsLed += e.lapsLed().orElse(0);   // 2.1: recorded where the scoring counts them
+                t.lapsLed += e.lapsLed().orElse(0);
                 d.points += e.points();
                 t.points += e.points();
             }
@@ -191,6 +204,10 @@ final class RecordViews {
         driverBoards.add(board(world, drivers, "Fastest laps", t -> t.fastestLaps, true));
         if(drivers.values().stream().anyMatch(t -> t.stageWins > 0))
             driverBoards.add(board(world, drivers, "Stage wins", t -> t.stageWins, true));
+        if(drivers.values().stream().anyMatch(t -> t.sprintWins > 0))
+            driverBoards.add(board(world, drivers, "Sprint wins", t -> t.sprintWins, true));
+        if(drivers.values().stream().anyMatch(t -> t.lapsLed > 0))
+            driverBoards.add(board(world, drivers, "Laps led", t -> t.lapsLed, true));
         driverBoards.add(board(world, drivers, "Starts", t -> t.starts, true));
         driverBoards.add(board(world, drivers, "Points", t -> t.points, true));
         driverBoards.add(board(world, drivers, "Hat-tricks", t -> t.hatTricks, true));

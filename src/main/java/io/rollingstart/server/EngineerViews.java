@@ -105,7 +105,7 @@ final class EngineerViews {
             int races = 0, wins = 0, podiums = 0;
             for(RaceResult result : world.resultsFor(seat.season(), team.getSeriesId()))
                 for(RaceEntry entry : result.carLeads())
-                    if(entry.teamId() == team.getId() && inRace(world, result, entry).filter(x -> x == e).isPresent()){
+                    if(!result.isSprint() && entry.teamId() == team.getId() && inRace(world, result, entry).filter(x -> x == e).isPresent()){
                         races++;
                         int position = entry.status().isClassified() ? entry.position().orElse(0) : 0;
                         wins += position == 1 ? 1 : 0;

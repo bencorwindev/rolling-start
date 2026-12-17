@@ -186,10 +186,19 @@ public class GameServerTest {
         assertEquals(late, universe.getAsJsonArray("tracks").get(universe.getAsJsonArray("tracks").size() - 1).getAsJsonObject().get("id").getAsLong());
         assertEquals(400, call("/api/universe/series", "{\"name\":\"Late Series\",\"pyramidId\":0,\"tier\":2,\"carsPerTeam\":1,\"minTeams\":2,\"maxTeams\":4,\"scoringSystemId\":0,\"lengthKind\":\"LAPS\",\"lengthValue\":30}", server.token()).statusCode());
 
+        // 2.1: the calendar draft is kept in the save until the start
+        String draft = "{\"calendars\":{\"0\":[0," + late + "]},\"weekends\":{\"0\":[2,5]}}";
+        post("/setup/calendar-draft", "{\"draft\":" + draft + "}");
+        assertEquals(400, call("/api/setup/calendar-draft", "{\"draft\":[1,2]}", server.token()).statusCode());
+        post("/load", "{\"name\":\"Built\"}");
+        assertEquals(JsonParser.parseString(draft), get("/universe").getAsJsonObject().get("calendarDraft"));
+
         HttpResponse<String> empty = call("/api/setup/start", "{\"calendars\":{\"0\":[]}}", server.token());
         assertEquals(400, empty.statusCode());
         state = post("/setup/start", "{\"calendars\":{\"0\":[0," + late + "]}}");
         assertEquals("IN_SEASON", state.get("pause").getAsString());
+        assertFalse(get("/universe").getAsJsonObject().has("calendarDraft"));   // gone with the start
+        assertEquals(400, call("/api/setup/calendar-draft", "{\"draft\":" + draft + "}", server.token()).statusCode());
         state = post("/round", "{}");
         assertEquals(1, state.get("completedRounds").getAsInt());
     }
@@ -281,6 +290,9 @@ public class GameServerTest {
         assertFalse(universe.getAsJsonArray("series").get(2).getAsJsonObject().has("specPercent"));
         universe = post("/universe/edit-series", "{\"seriesId\":2,\"carsPerTeam\":2,\"minTeams\":8,\"maxTeams\":14,\"scoringSystemId\":0,\"lengthKind\":\"LAPS\",\"lengthValue\":30,\"stages\":3,\"specPercent\":10}");
         assertEquals(10, universe.getAsJsonArray("series").get(2).getAsJsonObject().get("specPercent").getAsInt());   // a spec series from next season
+        assertFalse(universe.getAsJsonArray("series").get(2).getAsJsonObject().get("specLocked").getAsBoolean());
+        universe = post("/universe/edit-series", "{\"seriesId\":2,\"carsPerTeam\":2,\"minTeams\":8,\"maxTeams\":14,\"scoringSystemId\":0,\"lengthKind\":\"LAPS\",\"lengthValue\":30,\"stages\":3,\"specPercent\":10,\"specLocked\":true}");
+        assertTrue(universe.getAsJsonArray("series").get(2).getAsJsonObject().get("specLocked").getAsBoolean());   // 2.1
         JsonObject third = universe.getAsJsonArray("series").get(2).getAsJsonObject();
         assertEquals(3, third.get("stages").getAsInt());
         String playoffs = "\"playoffs\":{\"qualifiers\":8,\"rounds\":[{\"races\":2,\"advancing\":4}],\"finalRaces\":1,\"finalRule\":\"BEST_FINISHER\",\"winPoints\":5,\"stageWinPoints\":1,\"seedBonus\":[5,3,1]}";

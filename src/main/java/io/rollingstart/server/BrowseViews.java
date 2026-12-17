@@ -103,8 +103,12 @@ final class BrowseViews {
         view.put("hallOfFameThreshold", world.getRules().hallOfFame().threshold());
         view.put("inducted", driver.getStatus() == DriverStatus.RETIRED && hof >= world.getRules().hallOfFame().threshold());
         CareerStats stats = world.careerStats(driverId);
-        view.put("stats", Map.of("starts", stats.starts(), "wins", stats.wins(), "podiums", stats.podiums(), "poles", stats.poles(),
+        Map<String, Object> statView = new LinkedHashMap<>(Map.of("starts", stats.starts(), "wins", stats.wins(), "podiums", stats.podiums(), "poles", stats.poles(),
             "fastestLaps", stats.fastestLaps(), "points", stats.points(), "titles", stats.championships(), "stageWins", stats.stageWins()));
+        statView.put("sprintWins", stats.sprintWins());   // 2.1
+        statView.put("sprintPodiums", stats.sprintPodiums());
+        statView.put("sprintPoles", stats.sprintPoles());
+        view.put("stats", statView);
 
         // One row per season and series raced, with the team(s) raced for
         List<Map<String, Object>> seasons = new ArrayList<>();
@@ -116,8 +120,10 @@ final class BrowseViews {
                     for(RaceEntry entry : result.getEntries())
                         if(entry.driverId() == driverId){
                             teams.add(entry.teamId());
-                            starts++;
                             points += entry.points();
+                            if(result.isSprint())
+                                continue;   // 2.1: a sprint is no race start or win here
+                            starts++;
                             if(entry.position().orElse(0) == 1 && entry.status().isClassified())
                                 wins++;
                         }
@@ -227,7 +233,7 @@ final class BrowseViews {
                     if(entry.teamId() == teamId){
                         drivers.add(entry.driverId());
                         points += entry.points();
-                        if(entry.position().orElse(0) == 1 && entry.status().isClassified())
+                        if(!result.isSprint() && entry.position().orElse(0) == 1 && entry.status().isClassified())
                             wins++;
                     }
             if(drivers.isEmpty())
@@ -246,8 +252,63 @@ final class BrowseViews {
             seasons.add(row);
         }
         view.put("seasons", seasons);
+        view.put("eras", eras(world, team, seasons));   // 2.1
         view.put("allDrivers", everyone.stream().map(d -> driverLink(world, d)).toList());
         return view;
+    }
+
+    // 2.1: what the team did under each name and owner it's had; empty with only one of each
+    private static List<Map<String, Object>> eras(World world, Team team, List<Map<String, Object>> seasons){
+        java.util.TreeSet<Integer> starts = new java.util.TreeSet<>(Set.of(team.getFirstSeason()));
+        team.getEarlierNames().forEach(e -> starts.add(e.lastSeason() + 1));
+        team.getSales().forEach(s -> starts.add(s.season()));
+        team.getEarlierNationalities().forEach(e -> starts.add(e.lastSeason() + 1));
+        if(starts.size() < 2)
+            return List.of();
+        List<Map<String, Object>> eras = new ArrayList<>();
+        for(int from : starts){
+            Integer next = starts.higher(from), to = next != null ? Integer.valueOf(next - 1) : team.getStatus() == TeamStatus.ACTIVE ? null : Integer.valueOf(team.getFoldedSeason());
+            int raced = 0, wins = 0, points = 0, titles = 0, driverTitles = 0;
+            Integer best = null;
+            for(Map<String, Object> row : seasons){
+                int year = (int) row.get("year");
+                if(year < from || (to != null && year > to))
+                    continue;
+                raced++;
+                wins += (int) row.get("wins");
+                points += (int) row.get("points");
+                Optional<SeriesStandings> table = world.season(year).finalStandings(team.getSeriesId());
+                if(table.isEmpty())
+                    continue;
+                Integer place = (Integer) row.get("position");
+                if(place != null && (best == null || place < best))
+                    best = place;
+                if(table.get().teamChampion() == team.getId())
+                    titles++;
+                Long last = null;   // the team the champion finished the season with
+                for(RaceResult result : world.resultsFor(year, team.getSeriesId()))
+                    for(RaceEntry entry : result.getEntries())
+                        if(entry.driverId() == table.get().driverChampion())
+                            last = entry.teamId();
+                if(last != null && last == team.getId())
+                    driverTitles++;
+            }
+            Map<String, Object> era = new LinkedHashMap<>();
+            era.put("name", team.getName(from));
+            era.put("nationality", team.getNationality(from).name());
+            era.put("organization", Map.of("id", team.getOrganizationId(from), "name", world.organization(team.getOrganizationId(from)).getName(from)));
+            era.put("from", from);
+            era.put("to", to);
+            era.put("seasons", raced);
+            era.put("titles", titles);
+            era.put("driverTitles", driverTitles);
+            era.put("wins", wins);
+            era.put("points", points);
+            era.put("best", best);
+            era.put("price", team.getSales().stream().filter(s -> s.season() == from).map(io.rollingstart.TeamSale::price).findFirst().orElse(null));
+            eras.add(era);
+        }
+        return eras;
     }
 
     // ---------------------------------------------------------------- organizations
@@ -273,6 +334,15 @@ final class BrowseViews {
             row.put("active", t.getStatus() == TeamStatus.ACTIVE);
             return row;
         }).toList());
+        view.put("soldTeams", world.getTeamSales().stream().filter(s -> s.fromOrganizationId() == organizationId).map(s -> {   // 2.1, as they were called here
+            Map<String, Object> row = new LinkedHashMap<>(teamLink(world, s.teamId(), s.season() - 1));
+            row.put("series", world.series(world.team(s.teamId()).getSeriesId()).getName());
+            row.put("season", s.season());
+            row.put("price", s.price());
+            row.put("buyer", orgLink(world, s.toOrganizationId()));
+            row.put("now", world.team(s.teamId()).getName());
+            return row;
+        }).toList());
         view.put("powertrains", PowertrainViews.builtBy(world, organizationId));
         view.put("academy", world.academyMembers(organizationId, year).stream().map(d -> driverLink(world, d)).toList());
 
@@ -286,9 +356,11 @@ final class BrowseViews {
                 cappedAfter = previousYear;   // money gone between two seasons: only the 1.3 conversion's cap does that
             long fromOwner = world.owners().transferred(organizationId, record.season());   // 2.0: moved after the season settled
             long buyouts = world.getBuyouts().stream().filter(b -> b.season() == record.season() + 1)   // 2.0: likewise, in the driver market
-                .mapToLong(b -> (world.team(b.fromTeamId()).getOrganizationId() == organizationId ? b.amount() : 0) - (world.team(b.toTeamId()).getOrganizationId() == organizationId ? b.amount() : 0)).sum();
+                .mapToLong(b -> (world.team(b.fromTeamId()).getOrganizationId(b.season()) == organizationId ? b.amount() : 0) - (world.team(b.toTeamId()).getOrganizationId(b.season()) == organizationId ? b.amount() : 0)).sum();
             long developed = world.development().spentBy(organizationId, record.season() + 1);   // 2.0: likewise, before the next season
-            previous = record.closingBalance() + fromOwner + buyouts - developed;
+            long traded = world.getTeamSales().stream().filter(s -> s.season() == record.season() + 1)   // 2.1: likewise, for teams
+                .mapToLong(s -> (s.fromOrganizationId() == organizationId ? s.price() : 0) - (s.toOrganizationId() == organizationId ? s.price() : 0)).sum();
+            previous = record.closingBalance() + fromOwner + buyouts + traded - developed;
             previousYear = record.season();
             free = !record.teams().isEmpty() && record.teams().stream().allMatch(t -> t.runningCosts() == 0);
             Map<String, Object> season = new LinkedHashMap<>();
@@ -318,6 +390,7 @@ final class BrowseViews {
             season.put("closingBalance", record.closingBalance());
             season.put("fromOwner", fromOwner);
             season.put("buyouts", buyouts);
+            season.put("traded", traded);
             season.put("developed", developed);
             finances.add(season);
         }
@@ -463,6 +536,7 @@ final class BrowseViews {
     static Map<String, Object> teamLink(World world, long teamId, int season){
         Map<String, Object> link = teamLink(world, teamId);
         link.put("name", world.team(teamId).getName(season));
+        link.put("nationality", world.team(teamId).getNationality(season).name());   // 2.1
         return link;
     }
 

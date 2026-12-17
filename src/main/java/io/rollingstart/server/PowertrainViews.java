@@ -34,7 +34,7 @@ final class PowertrainViews {
         Powertrain p = world.powertrain(id);
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("maker", p.getOrganizationId().map(o -> Map.<String, Object>of("id", o, "name", year == null ? world.organization(o).getName() : world.organization(o).getName(year))).orElse(null));
-        view.put("own", p.getOrganizationId().filter(o -> o == team.getOrganizationId()).isPresent());
+        view.put("own", p.getOrganizationId().filter(o -> o == (year == null ? team.getOrganizationId() : team.getOrganizationId(year))).isPresent());
         view.put("electric", p.isElectric());
         return view;
     }
@@ -93,7 +93,7 @@ final class PowertrainViews {
                 Long old = before.get().startingTeamRating(team.getId()).map(TeamRatingSnapshot::powertrainId).orElse(null);
                 Long current = now.isPresent() ? now.get().startingTeamRating(team.getId()).map(TeamRatingSnapshot::powertrainId).orElse(null)
                     : team.getStatus() == TeamStatus.ACTIVE ? team.getPowertrainId().orElse(null) : null;
-                if(old != null && current != null && !old.equals(current) && world.powertrain(current).getOrganizationId().filter(o -> o == team.getOrganizationId()).isEmpty())
+                if(old != null && current != null && !old.equals(current) && world.powertrain(current).getOrganizationId().filter(o -> o == team.getOrganizationId(year)).isEmpty())
                     stories.add(new Story(team.getName(year) + " switches from " + supplier(world, world.powertrain(old), closed) + " to " + supplier(world, world.powertrain(current), year) + " powertrains", Optional.of(team.getId())));
             }
         }
